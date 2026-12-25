@@ -1,0 +1,28 @@
+# Local toolchains, build products, release bundles and test output
+/.tools/
+/.venv/
+/build/
+/dist/
+/release-assets/
+*.exe
+*.zip
+*.log
+*.test
+/SHA256SUMS.txt
+/test-results.txt
+/home.png
+/pair.png
+/wait.png
+/online.png
+
+# Local settings and credentials
+.env
+.env.*
+*.key
+*.pem
+*.pfx
+*.p12
+/.vscode/
+/.idea/
+Thumbs.db
+Desktop.ini
