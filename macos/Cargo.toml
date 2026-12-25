@@ -1,0 +1,28 @@
+[package]
+name = "rdp6-mac"
+version = "1.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+anyhow = "1.0"
+base64 = "0.22"
+crc32fast = "1"
+get_if_addrs = { package = "if-addrs", version = "0.15" }
+quinn = { version = "0.11", default-features = false, features = ["runtime-tokio", "rustls-ring"] }
+rcgen = { version = "0.14", default-features = false, features = ["ring", "crypto"] }
+ring = "0.17"
+rustls = { version = "0.23", default-features = false, features = ["std", "ring"] }
+time = "0.3"
+tokio = { version = "1", features = ["rt-multi-thread", "net", "io-util", "time", "sync", "macros"] }
+x509-parser = "0.18"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+libc = "0.2"
+objc2 = "0.6"
+objc2-foundation = { version="0.3", default-features=false, features=["std","NSArray","NSString","NSGeometry","NSObject","NSTimer","NSDate","NSRunLoop","NSNotification","NSValue","NSAutoreleasePool","NSObjCRuntime"] }
+objc2-app-kit = { version="0.3", default-features=false, features=["std","objc2-core-foundation","NSApplication","NSWindow","NSButton","NSBox","NSButtonCell","NSView","NSFont","NSTextField","NSResponder","NSControl","NSMenu","NSMenuItem","NSColor","NSPasteboard","NSPopUpButton","NSCell","NSGraphics","NSText","NSAlert","NSRunningApplication","NSImage","NSAppearance"] }
+
+[profile.release]
+strip = "symbols"
+opt-level = 2

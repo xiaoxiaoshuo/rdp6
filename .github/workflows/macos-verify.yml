@@ -1,0 +1,81 @@
+name: RDP6 Intel Mac verification
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  mac:
+    runs-on: macos-15-intel
+    timeout-minutes: 10
+    env:
+      MACOSX_DEPLOYMENT_TARGET: '10.15'
+      CARGO_TERM_COLOR: never
+      CARGO_NET_RETRY: '2'
+      GOTOOLCHAIN: auto
+      CGO_ENABLED: '0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build Intel app and check Catalina deployment target
+        shell: bash
+        run: |
+          set -euo pipefail
+          sw_vers
+          test "$(uname -m)" = x86_64
+          rustc --version
+          cargo --version
+          bash macos/package.sh
+
+      - name: Launch the packaged AppKit window with local test data
+        shell: bash
+        timeout-minutes: 1
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/check"
+          unzip -q dist/RDP6-macOS-10.15-Intel.zip -d "$RUNNER_TEMP/check"
+          app="$RUNNER_TEMP/check/RDP6.app"
+          codesign --verify --strict --verbose=2 "$app"
+          export RDP6_UI_PREVIEW="$RUNNER_TEMP/preview.pdf"
+          python3 - "$app/Contents/MacOS/RDP6" <<'PY'
+          import subprocess, sys
+          result = subprocess.run([sys.argv[1], "--ui-smoke"], timeout=30, check=True,
+                                  stdout=subprocess.PIPE, text=True)
+          print(result.stdout)
+          if "RDP6 UI OK" not in result.stdout:
+              raise SystemExit("Missing AppKit smoke result")
+          PY
+          if test -s "$RDP6_UI_PREVIEW"; then
+            sips -s format png "$RDP6_UI_PREVIEW" --out dist/mac-preview.png || true
+          fi
+
+      - name: Retain the package for checksum verification
+        if: always() && !cancelled()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rdp6-catalina
+          path: |
+            dist/RDP6-macOS-10.15-Intel.zip
+            dist/mac-preview.png
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 2
+
+      - name: Verify invitation validation, key pinning and local RDP file
+        if: always() && !cancelled()
+        shell: bash
+        run: cargo test --locked --release --manifest-path macos/Cargo.toml --target x86_64-apple-darwin --lib
+
+      - name: Connect the Mac controller to the v1 Go host on IPv6 loopback
+        if: always() && !cancelled()
+        shell: bash
+        run: |
+          set -euo pipefail
+          go version
+          export RDP6_GO_PEER="$RUNNER_TEMP/rdp6-local-host"
+          go test -c -o "$RDP6_GO_PEER" pair.go tunnel.go mac_interop_test.go mac_interop_darwin_test.go
+          cargo test --locked --release --manifest-path macos/Cargo.toml --target x86_64-apple-darwin --test go_v1 -- --ignored --nocapture

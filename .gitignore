@@ -26,3 +26,10 @@
 /.idea/
 Thumbs.db
 Desktop.ini
+
+# macOS staging and local build output
+/macos/target/
+*.app/
+.DS_Store
+__pycache__/
+*.rdp
