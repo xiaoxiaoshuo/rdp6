@@ -150,7 +150,7 @@ fn check_session(scenario: Scenario) {
                             if legacy {
                                 assert!(!d.remote && d.picture_loss == u16::MAX);
                                 assert_eq!(d.frames, [u16::MAX; 6]);
-                                assert_eq!(d.advice(0).0, "仅有本端统计");
+                                assert_eq!(d.advice().0, "仅有本端统计");
                             } else {
                                 assert!(d.remote && d.picture_loss != u16::MAX);
                                 assert_eq!(d.frames, [300, 275, 64, 0, 0, 0]);
@@ -160,6 +160,27 @@ fn check_session(scenario: Scenario) {
                         }
                         Event::End(msg) => panic!("diagnostic exchange ended: {msg}"),
                         _ => {}
+                    }
+                }
+                if metrics {
+                    // While the desktop is idle only the normal diagnostic reports
+                    // travel. Check that they produce fresh samples without any pings.
+                    let until = Instant::now() + Duration::from_secs(20);
+                    loop {
+                        match rx
+                            .recv_timeout(until.saturating_duration_since(Instant::now()))
+                            .expect("no fresh RTT window")
+                        {
+                            Event::Stats(d) if d.band.count >= 10 => {
+                                assert!(d.active && d.remote);
+                                assert!(!d.band.center.is_zero());
+                                assert!(d.summary().contains("地理距离未知"));
+                                assert!(!d.summary().contains("::1"));
+                                break;
+                            }
+                            Event::End(msg) => panic!("idle diagnostic session ended: {msg}"),
+                            _ => {}
+                        }
                     }
                 }
                 tcp.write_all(b"still open").unwrap();

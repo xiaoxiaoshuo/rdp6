@@ -33,7 +33,6 @@ const (
 	idBack
 	idStop
 	idDesktop
-	idDistance
 	idCopyStats
 	idStatsText
 )
@@ -63,7 +62,7 @@ type window struct {
 	active                   int
 }
 
-const helpText = "1. 两台电脑都要有公网 IPv6。控制端负责操作，被控端需已启用 Windows 远程桌面（TCP 3389）。家庭版只能做控制端。\n\n2. 两边打开程序，选好网卡与角色。私下交换连接码，另用语音核对 8 位数字。双方确认一致后都点连接。\n\n3. 在控制端弹出的 Windows 远程桌面中，输入被控端 Windows 账户及密码。如出现证书提示，先核对被控电脑身份。不要向他人发送密码。\n\n4. 两边须保持程序运行。结束时点「断开连接」，同时结束隧道。仅关闭远程桌面后，5 分钟内仍可再次连接。\n\n诊断面板每秒刷新。「参考距离」预填 50 km，可改或清空，只在本机换算光纤时间。波动是近 10 秒往返的最大减最小值。主机输出帧率来自 Windows，静止时低帧常见。上、下行是本次连接的实时用量。点「复制诊断」可对比卡顿前后的指标。\n\n不要向公网转发 3389，不要关闭防火墙。若双方都点了连接但仍超时，请核对 IPv6 路由与 UDP 策略。本工具不提供中继。"
+const helpText = "1. 两台电脑都要有公网 IPv6。控制端负责操作，被控端需已启用 Windows 远程桌面（TCP 3389）。家庭版只能做控制端。\n\n2. 两边打开程序，选好网卡与角色。私下交换连接码，另用语音核对 8 位数字。双方确认一致后都点连接。\n\n3. 在控制端弹出的 Windows 远程桌面中，输入被控端 Windows 账户及密码。如出现证书提示，先核对被控电脑身份。不要向他人发送密码。\n\n4. 两边须保持程序运行。结束时点「断开连接」，同时结束隧道。仅关闭远程桌面后，5 分钟内仍可再次连接。\n\n诊断面板每秒刷新。两端按 IPv6 在本机离线识别地区和运营商。距离按城市或省级数据粗估，可能有误。稳定基线取近 60 秒低延迟样本中较集中的一组。波动是近 10 秒往返的最大减最小值。主机输出帧率来自 Windows，静止时低帧常见。上、下行是本次连接的实时用量。「复制诊断」包含运营商和估距，不含地区名或 IP。\n\nIP Geolocation by DB-IP（https://db-ip.com）\n地名与网段数据来自 GeoNames、ip2region 等，详见随包声明。\n\n不要向公网转发 3389，不要关闭防火墙。若双方都点了连接但仍超时，请核对 IPv6 路由与 UDP 策略。本工具不提供中继。"
 
 func main() {
 	if len(os.Args) > 1 && (os.Args[1] == "--self-test" || os.Args[1] == "--diagnose") {
@@ -118,8 +117,6 @@ func (w *window) layout() {
 	button(idDesktop, "打开远程桌面", 427, 438, 285, 46)
 	button(idStop, "断开连接", 48, 438, 155, 46)
 	button(idCopyStats, "复制诊断", 215, 438, 154, 46)
-	distance := w.control(idDistance, "EDIT", "50", 0x2081, 127, 317, 58, 22, 15)
-	cmd(distance, 0xc5, 5, 0)
 	// Hidden text control keeps the diagnostic clipboard separate from pairing.
 	w.control(idStatsText, "EDIT", "", 0x884, 0, 0, 1, 1, 13)
 }
@@ -137,7 +134,7 @@ func (w *window) setPage(page int) {
 		ids = []int{idStop}
 	case onlinePage:
 		setText(w.controls[idStop], "断开连接")
-		ids = []int{idStop, idDistance, idCopyStats}
+		ids = []int{idStop, idCopyStats}
 		on(w.controls[idCopyStats], false)
 		if w.local.side == viewerSide {
 			ids = append(ids, idDesktop)
@@ -354,10 +351,6 @@ func (w *window) desktop() {
 	}
 }
 func (w *window) command(id, notification int) {
-	if id == idDistance && notification == 0x300 {
-		w.redraw()
-		return
-	}
 	if id == idInput && notification == 0x300 {
 		w.validate()
 		return
@@ -408,7 +401,7 @@ func (w *window) command(id, notification int) {
 			return
 		}
 		h := w.controls[idStatsText]
-		setText(h, w.stats.summary(getText(w.controls[idDistance])))
+		setText(h, w.stats.summary())
 		cmd(h, emSetSel, 0, ^uintptr(0))
 		serial := user32.NewProc("GetClipboardSequenceNumber")
 		before, _, _ := serial.Call()
@@ -459,6 +452,7 @@ func (w *window) tick() {
 				w.say(e.note, false)
 			case "ready":
 				w.entry = e.entry
+				w.stats = e.stats
 				w.idleUntil = time.Now().Add(5 * time.Minute)
 				w.setPage(onlinePage)
 				w.say("等待 Windows 远程桌面，5 分钟内未连接将自动结束。", false)

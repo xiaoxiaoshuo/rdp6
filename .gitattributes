@@ -1,4 +1,6 @@
 * text=auto
+.gitattributes text eol=lf
+*.txt text eol=lf
 *.go text eol=lf
 *.mod text eol=lf
 *.sum text eol=lf
@@ -13,4 +15,4 @@
 *.sh text eol=lf
 *.yml text eol=lf
 *.icns binary
-macos/*.txt text eol=lf
+*.bin binary

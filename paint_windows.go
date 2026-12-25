@@ -68,7 +68,7 @@ func (w *window) paint(dc uintptr) {
 	slab(34, 19, 64, 40, 9, mint)
 	w.text(dc, w.box(34, 19, 64, 40), "RDP6", w.font(20, true, true), navy, 0x25)
 	label(114, 17, 196, 44, "家宽远程桌面", 23, true, paper)
-	label(282, 23, 90, 33, "v1.2.0", 14, false, 0xB5D3E5)
+	label(282, 23, 90, 33, "v1.2.1", 14, false, 0xB5D3E5)
 	label(396, 24, 206, 30, "IPv6   /   QUIC   /   TLS 1.3", 14, false, 0xB5D3E5)
 	slab(24, 88, 712, 423, 14, paper)
 	noticeColor := muted
@@ -114,26 +114,31 @@ func (w *window) paint(dc uintptr) {
 		return
 	}
 	d := w.stats
-	label(48, 98, 245, 36, role+"已直连", 22, true, teal)
-	label(224, 102, 110, 32, d.duration(), 15, false, muted)
+	label(48, 94, 173, 34, role+"已直连", 22, true, teal)
+	label(224, 96, 110, 32, d.duration(), 15, false, muted)
 	endpoint := "本机桌面  127.0.0.1:3389"
 	if w.entry != "" {
 		endpoint = "本机入口  " + w.entry
 	}
-	w.text(dc, w.box(333, 102, 379, 32), endpoint, w.font(15, true, false), ink, 0x26)
-	label(48, 136, 664, 24, w.notice, 14, false, noticeColor)
-	slab(48, 168, 664, 75, 10, canvas)
-	headline := [4]string{"当前往返", "本次最低", "近 10 秒波动", "主机输出"}
-	values := [4]string{ms(d.rtt), ms(d.minimum), ms(d.swing), tenths(d.frames[outputFPS]) + " FPS"}
+	w.text(dc, w.box(333, 96, 379, 32), endpoint, w.font(15, true, false), ink, 0x26)
+	label(48, 127, 664, 23, w.notice, 14, false, noticeColor)
+	label(48, 153, 196, 26, "本机  "+d.route.here.caption(), 14, true, ink)
+	label(247, 153, 197, 26, "对端  "+d.route.there.caption(), 14, true, ink)
+	slab(448, 153, 80, 26, 6, pale)
+	w.text(dc, w.box(448, 153, 80, 26), d.route.relation(), w.font(13, true, false), teal, 0x25)
+	w.text(dc, w.box(531, 153, 181, 26), "估距  "+d.route.distance(d.band), w.font(14, true, false), ink, 0x8026)
+	slab(48, 189, 664, 69, 10, canvas)
+	headline := [4]string{"当前往返", "稳定基线", "近 10 秒波动", "主机输出"}
+	values := [4]string{ms(d.rtt), d.band.label(), ms(d.swing), tenths(d.frames[outputFPS]) + " FPS"}
 	if d.elapsed == 0 {
 		values = [4]string{"—", "—", "—", "—"}
 	}
 	for i, v := range values {
 		x := 48 + i*166
 		if i > 0 {
-			w.fill(dc, w.box(x, 184, 1, 42), line)
+			w.fill(dc, w.box(x, 202, 1, 42), line)
 		}
-		label(x+16, 176, 148, 23, headline[i], 13, false, muted)
+		label(x+16, 195, 148, 23, headline[i], 13, false, muted)
 		col := ink
 		if i == 0 {
 			col = teal
@@ -141,34 +146,32 @@ func (w *window) paint(dc uintptr) {
 		if i == 2 && d.swing >= 15*time.Millisecond {
 			col = amber
 		}
-		label(x+16, 199, 148, 34, v, 20, true, col)
+		label(x+16, 217, 148, 34, v, 20, true, col)
 	}
-	label(48, 251, 170, 24, "上行  "+mbps(d.up), 14, false, ink)
-	label(224, 251, 170, 24, "下行  "+mbps(d.down), 14, false, ink)
-	label(400, 251, 158, 24, fmt.Sprintf("发送  %.2f MiB", float64(d.sent)/(1<<20)), 14, false, ink)
-	label(564, 251, 154, 24, fmt.Sprintf("接收  %.2f MiB", float64(d.received)/(1<<20)), 14, false, ink)
-	label(48, 277, 170, 24, "画面丢包  "+percent(d.pictureLoss), 14, false, ink)
-	label(224, 277, 170, 24, "操作丢包  "+percent(d.controlLoss), 14, false, ink)
-	label(400, 277, 158, 24, "编码  "+tenths(d.frames[encodeMS])+" ms", 14, false, ink)
-	extra := "—"
+	label(48, 262, 170, 24, "上行  "+mbps(d.up), 14, false, ink)
+	label(224, 262, 170, 24, "下行  "+mbps(d.down), 14, false, ink)
+	label(400, 262, 158, 24, fmt.Sprintf("发送  %.2f MiB", float64(d.sent)/(1<<20)), 14, false, ink)
+	label(564, 262, 154, 24, fmt.Sprintf("接收  %.2f MiB", float64(d.received)/(1<<20)), 14, false, ink)
+	label(48, 286, 170, 24, "画面丢包  "+percent(d.pictureLoss), 14, false, ink)
+	label(224, 286, 170, 24, "操作丢包  "+percent(d.controlLoss), 14, false, ink)
+	label(400, 286, 158, 24, "编码  "+tenths(d.frames[encodeMS])+" ms", 14, false, ink)
+	label(564, 286, 154, 24, "高于基线  "+d.aboveBaseline(), 14, false, ink)
+	minimum, interval := "—", "—"
 	if d.elapsed > 0 {
-		extra = "+" + ms(d.extra())
+		minimum = ms(d.minimum)
 	}
-	label(564, 277, 154, 24, "较最低  "+extra, 14, false, ink)
-	w.fill(dc, w.box(48, 306, 664, 1), line)
-	label(48, 314, 78, 26, "参考距离", 14, false, muted)
-	slab(124, 314, 64, 28, 5, line)
-	slab(125, 315, 62, 26, 4, paper)
-	km, ref := reference(getText(w.controls[idDistance]))
+	if d.band.count >= 10 {
+		interval = fmt.Sprintf("%.1f–%.1f ms", d.band.low.Seconds()*1000, d.band.high.Seconds()*1000)
+	}
+	w.fill(dc, w.box(48, 314, 664, 1), line)
+	label(48, 319, 345, 25, "最低  "+minimum+"     低延迟区间  "+interval, 13, false, muted)
+	skips := "主机帧率来自 Windows，横线表示暂无数据"
 	if d.frames != noGraphics {
-		label(196, 314, 224, 26, "km   "+ref, 13, false, muted)
 		f := d.frames
-		skips := fmt.Sprintf("跳帧/秒   主机 %s   网络 %s   控制端 %s", tenths(f[skipHost]), tenths(f[skipNet]), tenths(f[skipClient]))
-		w.text(dc, w.box(423, 314, 289, 26), skips, w.font(13, false, false), muted, 0x26)
-	} else {
-		label(196, 314, 502, 26, "km      "+ref, 14, false, muted)
+		skips = fmt.Sprintf("跳帧/秒   主机 %s   网络 %s   控制端 %s", tenths(f[skipHost]), tenths(f[skipNet]), tenths(f[skipClient]))
 	}
-	title, detail, alert := d.advice(km)
+	w.text(dc, w.box(395, 319, 317, 25), skips, w.font(13, false, false), muted, 0x8026)
+	title, detail, alert := d.advice()
 	bg, accent := pale, teal
 	if alert {
 		bg, accent = 0xFFF5E8, amber

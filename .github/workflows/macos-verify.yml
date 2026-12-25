@@ -84,5 +84,5 @@ jobs:
           set -euo pipefail
           go version
           export RDP6_GO_PEER="$RUNNER_TEMP/rdp6-local-host"
-          go test -c -o "$RDP6_GO_PEER" pair.go tunnel.go diagnostics.go mac_interop_test.go mac_interop_darwin_test.go
+          go test -c -o "$RDP6_GO_PEER" pair.go tunnel.go diagnostics.go baseline.go route.go mac_interop_test.go mac_interop_darwin_test.go
           cargo test --locked --release --manifest-path macos/Cargo.toml --target x86_64-apple-darwin --test go_v1 -- --ignored --nocapture

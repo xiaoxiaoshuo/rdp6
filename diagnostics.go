@@ -5,7 +5,6 @@ import (
 	"encoding/binary"
 	"fmt"
 	"math"
-	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -88,6 +87,8 @@ func sample(c *quic.Conn) reading {
 }
 
 type dashboard struct {
+	band                         latencyBand
+	route                        routeInfo
 	elapsed, rtt, minimum, swing time.Duration
 	sent, received               uint64
 	up, down                     float64
@@ -144,12 +145,27 @@ type timedReport struct {
 	at time.Time
 }
 
-func monitor(ctx context.Context, c *quic.Conn, host bool, active *atomic.Int32, src graphicsSource, emit func(status)) {
+// A one-second snapshot is useful only while both QUIC counters advance.
+// Never pad a quiet or disconnected interval with stale RTT measurements.
+func (h *history) observe(w *latencyWindow, now reading) (dashboard, uint16) {
+	n := len(*h)
+	fresh := n > 0 && now.rx > (*h)[n-1].rx && now.tx > (*h)[n-1].tx
+	d, loss := h.add(now)
+	if len(*h) == 1 {
+		*w = nil
+		fresh = false
+	}
+	d.band = w.update(now.at, now.rtt, fresh)
+	return d, loss
+}
+
+func monitor(ctx context.Context, c *quic.Conn, host bool, active *atomic.Int32, src graphicsSource, route routeInfo, emit func(status)) {
 	if src != nil {
 		defer src.close()
 	}
 	start := time.Now()
 	h := history{sample(c)}
+	var latency latencyWindow
 	enabled := c.ConnectionState().SupportsDatagrams
 	exchange := enabled.Local && enabled.Remote
 	var latest atomic.Pointer[timedReport]
@@ -184,7 +200,8 @@ func monitor(ctx context.Context, c *quic.Conn, host bool, active *atomic.Int32,
 			return
 		case <-t.C:
 			now := sample(c)
-			d, loss := h.add(now)
+			d, loss := h.observe(&latency, now)
+			d.route = route
 			d.elapsed = now.at.Sub(start)
 			d.active = active.Load() > 0
 			peer := latest.Load()
@@ -250,20 +267,16 @@ func (d dashboard) duration() string {
 	sec := int(d.elapsed.Seconds())
 	return fmt.Sprintf("%02d:%02d:%02d", sec/3600, sec/60%60, sec%60)
 }
-func reference(input string) (int, string) {
-	s := strings.TrimSpace(input)
-	if s == "" {
-		return 0, "可填已知距离，不按延迟推算位置"
-	}
-	km, err := strconv.Atoi(s)
-	if err != nil || km <= 0 || km > 20000 {
-		return 0, "请填 1 到 20000 的整数，或留空"
-	}
-	return km, fmt.Sprintf("理想光纤往返约 %.2f ms", float64(km)/100)
-}
 func (d dashboard) extra() time.Duration { return max(0, d.rtt-d.minimum) }
 
-func (d dashboard) advice(km int) (string, string, bool) {
+func (d dashboard) aboveBaseline() string {
+	if !d.band.stable() {
+		return "—"
+	}
+	return "+" + ms(max(0, d.rtt-d.band.center))
+}
+
+func (d dashboard) advice() (string, string, bool) {
 	f := d.frames
 	if d.elapsed == 0 {
 		return "正在采样", "每秒更新一次。样本不足的项目显示为横线。", false
@@ -277,6 +290,11 @@ func (d dashboard) advice(km int) (string, string, bool) {
 		}
 		return "操作方向有丢包", "检查控制端上行和被控端网络，换网线对比输入延迟。", true
 	}
+	extra := d.extra()
+	if d.band.stable() {
+		extra = max(0, d.rtt-d.band.center)
+	}
+	local := d.route.sameCity()
 	positive := func(n uint16) bool { return n != unknown && n > 0 }
 	switch {
 	case positive(f[skipNet]):
@@ -285,10 +303,13 @@ func (d dashboard) advice(km int) (string, string, bool) {
 		return "主机图形处理偏慢", "检查被控端 CPU 和 GPU 负载，尝试降低桌面分辨率。", true
 	case positive(f[skipClient]):
 		return "控制端处理偏慢", "Windows 报告客户端资源不足。检查控制端负载或减少显示器。", true
-	case d.swing >= 15*time.Millisecond || d.extra() >= 15*time.Millisecond:
+	case d.swing >= 15*time.Millisecond || extra >= 15*time.Millisecond:
 		return "延迟有波动", "暂停下载或上传，改用网线再测。若恢复，优先检查排队和 Wi-Fi。", true
-	case km > 0 && km <= 50 && d.minimum >= 20*time.Millisecond:
-		return "同城基线偏高", "先用网线空载对比。若一直偏高，再对比同运营商和跨网路径。", true
+	case local && d.band.stable() && d.band.center >= 20*time.Millisecond:
+		if d.route.relation() == "跨运营商" {
+			return "同城基线偏高", "两端运营商不同。先用网线空载复测，再换同运营商网络对比。", true
+		}
+		return "同城基线偏高", "先用网线空载复测。若延迟仍高，检查宽带接入或运营商绕路。", true
 	case d.rtt >= 80*time.Millisecond:
 		return "往返延迟偏高", "两端用网线空载复测，再换网络对比基础延迟。", true
 	case !d.remote && d.elapsed >= 5*time.Second:
@@ -297,26 +318,21 @@ func (d dashboard) advice(km int) (string, string, bool) {
 		return "正在观察链路", "主机帧率暂不可用。请确认已登录且仅有一个活动远程会话。", false
 	case f[outputFPS] < 100 && f[inputFPS] != unknown && f[inputFPS] < 100:
 		return "画面更新较少", "静止画面低帧常见。拖动窗口，观察帧率与网络波动。", false
-	case km > 0 && km <= 50 && d.rtt >= 20*time.Millisecond:
+	case local && d.rtt >= 20*time.Millisecond:
 		return "同城延迟略高", "对比空闲和操作时的往返时间，再检查两端 Wi-Fi 与带宽占用。", false
 	default:
 		return "未见明显瓶颈", "如果仍卡顿，拖动窗口时对比帧率、编码耗时和两个方向的丢包。", false
 	}
 }
 
-// Clipboard content is deliberately limited to aggregate timings and counters.
-func (d dashboard) summary(distance string) string {
-	km, ref := reference(distance)
-	if km > 0 {
-		ref = fmt.Sprintf("%d km（手动参考）  %s", km, ref)
-	} else {
-		ref = "未设"
-	}
-	title, hint, _ := d.advice(km)
+// Only derived distance, network labels and aggregate counters go to the clipboard.
+func (d dashboard) summary() string {
+	title, hint, _ := d.advice()
 	f := d.frames
 	return strings.Join([]string{
-		"RDP6 v1.2.0 · IPv6 直连 · " + d.duration(),
-		"参考距离  " + ref,
+		"RDP6 v1.2.1 · IPv6 直连 · " + d.duration(),
+		d.route.summary(d.band),
+		"稳定基线  " + d.band.description() + "  高于基线 " + d.aboveBaseline(),
 		"往返  " + ms(d.rtt) + "  最低  " + ms(d.minimum) + "  增量  " + ms(d.extra()) + "  近 10 秒波动  " + ms(d.swing),
 		fmt.Sprintf("上行  %s  下行  %s  发送 %.2f MiB  接收 %.2f MiB", mbps(d.up), mbps(d.down), float64(d.sent)/(1<<20), float64(d.received)/(1<<20)),
 		"近 10 秒 QUIC 丢包  画面方向 " + percent(d.pictureLoss) + "  操作方向 " + percent(d.controlLoss),

@@ -266,7 +266,9 @@ func (r session) run(ctx context.Context) error {
 		closeListener := context.AfterFunc(life, func() { ln.Close() })
 		defer closeListener()
 	}
-	emit(status{stage: "ready", entry: entry, note: "已通过双向验证"})
+	initial := emptyDashboard()
+	initial.route = routeInfo{identify(i.udp.Addr()), identify(r.other.udp.Addr())}
+	emit(status{stage: "ready", entry: entry, note: "已通过双向验证", stats: initial})
 	var wg sync.WaitGroup
 	// On return all stream forwarders, including blocked TCP reads, must stop.
 	defer func() {
@@ -274,7 +276,7 @@ func (r session) run(ctx context.Context) error {
 		c.CloseWithError(0, "done")
 		wg.Wait()
 	}()
-	wg.Go(func() { monitor(life, c, host, &forwarding, r.graphics, emit) })
+	wg.Go(func() { monitor(life, c, host, &forwarding, r.graphics, initial.route, emit) })
 	active := make(chan struct{}, 3)
 	for {
 		var stream *quic.Stream

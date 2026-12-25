@@ -111,49 +111,50 @@ func TestDiagnosis(t *testing.T) {
 	base := dashboard{elapsed: 90 * time.Second, active: true, remote: true, rtt: 9 * time.Millisecond, minimum: 6 * time.Millisecond, frames: graphics{300, 295, 64}}
 	for _, tc := range []struct {
 		name   string
-		km     int
+		local  bool
 		change func(*dashboard)
 	}{
-		{"未见明显瓶颈", 50, func(d *dashboard) {}},
-		{"等待桌面连接", 50, func(d *dashboard) { d.active = false; d.pictureLoss = 200 }},
-		{"画面方向有丢包", 50, func(d *dashboard) { d.pictureLoss = 100; d.controlLoss = unknown }},
-		{"操作方向有丢包", 50, func(d *dashboard) { d.pictureLoss = unknown; d.controlLoss = 101 }},
-		{"主机图形处理偏慢", 50, func(d *dashboard) { d.frames[encodeMS] = 330 }},
-		{"主机图形处理偏慢", 50, func(d *dashboard) { d.frames[skipHost] = 10 }},
-		{"网络导致跳帧", 50, func(d *dashboard) { d.frames[skipNet] = 10 }},
-		{"控制端处理偏慢", 50, func(d *dashboard) { d.frames[skipClient] = 10 }},
-		{"延迟有波动", 50, func(d *dashboard) { d.rtt = 23800 * time.Microsecond }},
-		{"延迟有波动", 0, func(d *dashboard) { d.swing = 15 * time.Millisecond }},
-		{"同城基线偏高", 50, func(d *dashboard) { d.rtt = 23800 * time.Microsecond; d.minimum = 21 * time.Millisecond }},
-		{"未见明显瓶颈", 0, func(d *dashboard) { d.rtt = 23800 * time.Microsecond; d.minimum = 21 * time.Millisecond }},
-		{"往返延迟偏高", 1200, func(d *dashboard) { d.rtt = 98 * time.Millisecond; d.minimum = 90 * time.Millisecond }},
-		{"画面更新较少", 50, func(d *dashboard) { d.frames = graphics{} }},
-		{"仅有本端统计", 50, func(d *dashboard) {
+		{"未见明显瓶颈", true, func(d *dashboard) {}},
+		{"等待桌面连接", true, func(d *dashboard) { d.active = false; d.pictureLoss = 200 }},
+		{"画面方向有丢包", true, func(d *dashboard) { d.pictureLoss = 100; d.controlLoss = unknown }},
+		{"操作方向有丢包", true, func(d *dashboard) { d.pictureLoss = unknown; d.controlLoss = 101 }},
+		{"主机图形处理偏慢", true, func(d *dashboard) { d.frames[encodeMS] = 330 }},
+		{"主机图形处理偏慢", true, func(d *dashboard) { d.frames[skipHost] = 10 }},
+		{"网络导致跳帧", true, func(d *dashboard) { d.frames[skipNet] = 10 }},
+		{"控制端处理偏慢", true, func(d *dashboard) { d.frames[skipClient] = 10 }},
+		{"延迟有波动", true, func(d *dashboard) { d.rtt = 23800 * time.Microsecond }},
+		{"延迟有波动", false, func(d *dashboard) { d.swing = 15 * time.Millisecond }},
+		{"同城基线偏高", true, func(d *dashboard) {
+			d.rtt = 23800 * time.Microsecond
+			d.minimum = 21 * time.Millisecond
+			d.band = stableTestBand(22 * time.Millisecond)
+		}},
+		{"未见明显瓶颈", false, func(d *dashboard) {
+			d.rtt = 23800 * time.Microsecond
+			d.minimum = 21 * time.Millisecond
+			d.band = stableTestBand(22 * time.Millisecond)
+		}},
+		{"往返延迟偏高", false, func(d *dashboard) { d.rtt = 98 * time.Millisecond; d.minimum = 90 * time.Millisecond }},
+		{"画面更新较少", true, func(d *dashboard) { d.frames = graphics{} }},
+		{"仅有本端统计", true, func(d *dashboard) {
 			d.remote = false
 			d.frames = noGraphics
 			d.controlLoss = unknown
 			d.pictureLoss = unknown
 		}},
-		{"正在观察链路", 0, func(d *dashboard) { d.frames = noGraphics }},
+		{"正在观察链路", false, func(d *dashboard) { d.frames = noGraphics }},
 	} {
 		d := base
+		if tc.local {
+			d.route = sampleRoute("240e:389::", "2409:8a1e::")
+		}
 		tc.change(&d)
-		if title, hint, _ := d.advice(tc.km); title != tc.name || hint == "" {
+		if title, hint, _ := d.advice(); title != tc.name || hint == "" {
 			t.Errorf("want %s got %s", tc.name, title)
 		}
 	}
-	if km, s := reference(" 50 "); km != 50 || !strings.Contains(s, "0.50 ms") {
-		t.Fatal("propagation time", km, s)
-	}
-	for _, bad := range []string{"", "-1", "0", "20001", "R6-private", "127.0.0.1:50000", "账号\n文本"} {
-		km, _ := reference(bad)
-		if km != 0 {
-			t.Fatal("invalid reference", bad)
-		}
-		summary := base.summary(bad)
-		if !strings.Contains(summary, "参考距离  未设") || strings.Contains(summary, "R6-") || strings.Contains(summary, "127.0.") || strings.Contains(summary, "账号") {
-			t.Fatal("clipboard should only have aggregate counters")
-		}
+	if !strings.Contains(base.summary(), "地理距离未知") {
+		t.Fatal("missing fallback")
 	}
 	if percent(unknown) != "—" || percent(0) != "0.00%" || tenths(unknown) != "—" || base.duration() != "00:01:30" {
 		t.Fatal("unavailable vs zero")
@@ -163,7 +164,7 @@ func TestDiagnosis(t *testing.T) {
 // Exercise both native roles on the real encrypted loopback transport. Drop
 // packets on the host side only, then confirm the sender's report at the viewer.
 func TestDiagnosticExchange(t *testing.T) {
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Second)
 	defer cancel()
 	p, err := localPair()
 	if err != nil {
@@ -190,8 +191,11 @@ func TestDiagnosticExchange(t *testing.T) {
 		}
 	}
 	var drops atomic.Int64
-	var confirmed atomic.Bool
+	var confirmed, baseline atomic.Bool
 	hostUpdate := func(s status) {
+		if s.stage == "stats" && s.stats.band.count >= 10 && s.stats.band.center > 0 {
+			baseline.Store(true)
+		}
 		if s.stage == "stats" && s.stats.active && s.stats.remote && s.stats.controlLoss != unknown {
 			confirmed.Store(true)
 		}
@@ -244,8 +248,23 @@ func TestDiagnosticExchange(t *testing.T) {
 			if s.stats.received < uint64(len(data)) || s.stats.sent < uint64(len(data)) {
 				t.Fatal("traffic counters")
 			}
-			if !strings.Contains(s.stats.summary("50"), "27.5 FPS") {
+			if !strings.Contains(s.stats.summary(), "27.5 FPS") {
 				t.Fatal("reported FPS")
+			}
+			// Allow statistics alone to maintain a valid RTT window during
+			// a quiet desktop, without changing either peer's wire format.
+			deadline := time.After(18 * time.Second)
+			for !baseline.Load() || s.stats.band.count < 10 {
+				select {
+				case s = <-ch:
+				case <-deadline:
+					t.Fatal("no fresh diagnostic baseline")
+				case <-ctx.Done():
+					t.Fatal("timeout waiting for diagnostic baseline")
+				}
+			}
+			if s.stats.band.center <= 0 || !strings.Contains(s.stats.summary(), "地理距离未知") {
+				t.Fatal("loopback must have timing but no geolocation")
 			}
 			cancel()
 			for range 2 {

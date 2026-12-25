@@ -4,10 +4,10 @@
 
 | 电脑 | 下载 | 用途 |
 | --- | --- | --- |
-| Intel Mac，目标系统为 macOS 10.15 Catalina | [RDP6.app 1.2.0](https://github.com/xiaoxiaoshuo/rdp6/releases/download/v1.2.0/RDP6-macOS-10.15-Intel.zip) | 控制端，调用本机已安装的 Microsoft Remote Desktop 或 Windows App |
-| Windows 10 / 11 x64 | [RDP6.exe 1.2.0](https://github.com/xiaoxiaoshuo/rdp6/releases/download/v1.2.0/RDP6-Windows-x64.zip) | 可选控制端或被控端，提供 Windows 桌面帧率和编码统计 |
+| Intel Mac，目标系统为 macOS 10.15 Catalina | [RDP6.app 1.2.1](https://github.com/xiaoxiaoshuo/rdp6/releases/download/v1.2.1/RDP6-macOS-10.15-Intel.zip) | 控制端，调用本机已安装的 Microsoft Remote Desktop 或 Windows App |
+| Windows 10 / 11 x64 | [RDP6.exe 1.2.1](https://github.com/xiaoxiaoshuo/rdp6/releases/download/v1.2.1/RDP6-Windows-x64.zip) | 可选控制端或被控端，提供 Windows 桌面帧率和编码统计 |
 
-[版本与 SHA-256](https://github.com/xiaoxiaoshuo/rdp6/releases/tag/v1.2.0) · [Mac 使用说明](macos/README-zh.txt) · [Windows 使用说明](使用说明.txt)
+[版本与 SHA-256](https://github.com/xiaoxiaoshuo/rdp6/releases/tag/v1.2.1) · [Mac 使用说明](macos/README-zh.txt) · [Windows 使用说明](使用说明.txt)
 
 ## 用 Mac 连接 Windows
 
@@ -21,22 +21,27 @@
 
 ![Windows 端角色选择，网卡地址为示例](docs/home.png)
 
-## v1.2.0 连接诊断
+## v1.2.1 自动估距和连接诊断
 
-建议两端同时升级。直连后每秒刷新，沿用原来的长码和数字核对方式。与旧版可以连接，对方不支持的项目显示为横线。下图是 Windows 被控端的模拟数据。
+配对方式不变。连接后，Windows 与 Mac 会在本机按 IPv6 识别地区、运营商和是否跨网，并自动估算距离。无需手填，不需要定位权限、外部查询服务或中继。建议两端同时升级。新版仍可连接旧版，对方不支持的项目显示为横线。
+
+下图是 Windows 被控端的模拟数据。两端都识别到上海，跨运营商的连接往返 23.8 ms，高于 6.9 ms 的稳定基线，适合先排查无线干扰和上传排队。
 
 ![被控端连接诊断示例，当前往返 23.8 ms，曾低至 6.5 ms](docs/online.png)
 
-### 先观察 30 秒
+### 怎样用这些读数排查卡顿
 
-1. 连上桌面后让画面静止约 10 秒，记下「本次最低」和「当前往返」。尽量用网线，先暂停网盘同步和大文件传输。
-2. 连续拖动窗口或滚动页面约 10 秒，卡顿时点「复制诊断」。停止操作后等 10 秒再复制一次。把两段文字分别粘贴保存，先比较延迟增量和波动，再检查丢包、跳帧及编码。
-3. 每次只改变一个因素。如果暂停上传或切换网线后明显好转，先查带宽排队或无线网络。如果两端有线空载时最低值也持续偏高，可在相似时段对比同网和跨运营商连接。换网后需重新配对。
+1. 连上桌面后让画面静止约 15 秒，待「稳定基线」采到至少 10 个有效样本，记下它和「当前往返」。尽量用网线，先暂停网盘同步和大文件传输。
+2. 连续拖动窗口或滚动页面约 10 秒，卡顿时点「复制诊断」。停止操作后等 10 秒再复制一次。把两段文字分别粘贴保存，先比较高于基线的时间和波动，再检查丢包、跳帧及编码。
+3. 每次只改变一个因素。如果暂停上传或切换网线后明显好转，先查带宽排队或无线网络。如果两端有线空载时基线也持续偏高，可在相似时段对比同网和跨运营商连接。换网后需重新配对。
 
 | 读数 | 可以怎样判断 |
 | --- | --- |
-| 当前往返、本次最低、增量 | 当前是 QUIC 平滑 RTT，最低是本次连接的最小 RTT。增量是两者之差，包含多种延迟来源，无法直接当成排队时间。 |
-| 近 10 秒波动 | 一秒采样一次，用窗口内平滑 RTT 的最大值减最小值。短于采样间隔的尖峰可能被忽略。波动或增量达到 15 ms 时提示复查。 |
+| 本机、对端、运营商 | 按两端 IPv6 匹配网络。运营商品牌相同或不同时分别显示「同运营商」或「跨运营商」。只能识别自治系统号时显示 AS 关系，无法确认时显示「归属待定」。 |
+| 估距 | 同城显示区县间距的参考范围，跨城显示中心直线距离，省级只能给出较宽的范围。缺少地区数据时显示未知。 |
+| 当前往返、稳定基线、高于基线 | 当前是 QUIC 平滑 RTT。基线取最近 60 秒低延迟样本中最集中一组的中位数。高于基线的时间包含多种来源，无法直接当作排队时间。 |
+| 最低、低延迟区间 | 最低是本次连接的最小 RTT，诊断摘要保留当前值相对最低值的增量。低延迟区间显示计算基线时选取的一组样本的两端。 |
+| 近 10 秒波动 | 一秒采样一次，用窗口内平滑 RTT 的最大值减最小值。短于采样间隔的尖峰可能被忽略。波动或高于基线的时间达到 15 ms 时提示复查。基线尚不可用时和本次最低值比较。 |
 | 上行、下行、发送、接收 | 按本端视角统计实际隧道流量。速率按相邻样本的实际间隔换算为 Mbps，累计量为 MiB。包含协议开销。桌面静止时用量低很正常，不能代表宽带上限。 |
 | 画面、操作方向丢包 | 画面方向从被控端到控制端，操作方向相反。两端分别按近 10 秒 QUIC 判丢包数与发送包数的增量估算，不区分包内具体内容。少于 20 个发送包时显示横线。达到 1% 时提示检查，单次读数可能受包重排序和检测延迟影响。 |
 | 主机输出 FPS、编码时间 | 由 Windows 的 RemoteFX Graphics 计数器提供。帧率反映主机输出，无法测量控制端屏幕的实际刷新或输入到显示的总耗时。画面静止时低帧正常，持续操作时编码达到 33 ms 可优先检查主机 CPU、GPU 和分辨率。 |
@@ -44,19 +49,28 @@
 
 [查看控制端示例](docs/online-viewer.png) · [微软远程桌面图形性能计数器](https://learn.microsoft.com/zh-cn/azure/virtual-desktop/remotefx-graphics-performance-counters) · [QUIC 往返时间和丢包判定](https://www.rfc-editor.org/rfc/rfc9002.html)
 
-### 同城 50 公里，往返 23.8 ms 怎么看
+### 自动估距和低延迟样本
 
-「参考距离」预填 50 km，按实际情况改成 1 到 20000 的整数或清空。该数值只在本机参与计算。按光纤每公里单程约 5 微秒，50 km 沿直线路径的理想往返传播约 0.50 ms。接入、Wi-Fi、设备处理、流量排队和跨运营商绕行都会增加实测值。程序不会按 RTT 反推地理位置，也不会请求 IP 定位服务或探测路由跳数。[ITU-T G.114 传播时延参考](https://www.itu.int/rec/T-REC-G.114-200305-I/en)
+两端用同一份离线索引，对已通过身份确认的两个 IPv6 地址分别查询。地区和运营商归属来自网段记录，可能受 VPN、运营商集中出口、注册地及地址重新分配影响。展示范围用于解释网络表现，无法定位家庭住址，也不测量实际布线路径。未添加路由跳数探测。
 
-普通办公更要看延迟是否稳定。同城有线空载可把 10 ms 以内视为很顺畅，10 到 20 ms 作为一般参考，20 ms 以上值得对照测试。这是排查经验，不能当成运营商承诺。填入不超过 50 km 时，程序会在最低往返达到 20 ms 时提醒检查基础路径。跨运营商互联方式确实会改变时延，[浙江省通信管理局记录的宁波案例](https://zjca.miit.gov.cn/xwdt/gzdt/qydt/art/2025/art_125bc1407e4e4a2baa03b5e47d53eaa1.html)中当地网间时延从 16.72 ms 降至 5 ms。该数据不能直接套用到两户家庭。
+- 同城时按当地不同区县行政中心或居民点之间的距离分布取第 90 百分位，向上取整到 10 km。例如上海样本对应 0–60 km，深圳对应 0–40 km。该范围不能保证覆盖每一对用户。
+- 跨城市时按两个代表点计算球面距离，取整到 10 km。至少有一端只有省级信息时，用两地跨度扩大参考范围。若缺少地区信息，保留能识别的运营商，距离显示未知。
+- 每秒观察一次平滑往返，收发字节均有增长时才加入样本。保留最近 60 秒、最多 60 个样本，间隔超过 4 秒重置。至少 10 个有效样本后，按延迟升序取较低的一半，在其中取宽度最小的一组，样本数为总数的 20% 向上取整且至少 4 个。同宽时优先低延迟组。以组内中位数为基线。若组内跨度大于 2 ms 和中位数的 20% 两者中的较大值，显示「波动较大」。
+- 稳定区间用于检查估距是否合理。若按理想光纤传播速度也很难解释该距离，显示「距离与时延不符」。延迟升高不会抬高地理距离。[估距细节与数据来源](data/README.md) · [ITU-T G.114 传播时延参考](https://www.itu.int/rec/T-REC-G.114-200305-I/en)
 
-例如上图的 23.8 ms 比本次最低 6.5 ms 多出 17.3 ms，可先检查无线干扰和上传排队。如果始终在 22 到 24 ms 左右且没有明显丢包，先对比网络路径，再结合帧率与跳帧排查主机或控制端。
+### 同城往返 23.8 ms 怎么看
+
+一次读数不足以判断原因。对照上图，当前 23.8 ms 比稳定基线 6.9 ms 多 16.9 ms，近 10 秒又波动 19 ms，可以先暂停网盘上传，换网线复测。如果长期稳定在 22 到 24 ms 且没有明显丢包，优先比较两端宽带接入和运营商路径。主机和控制端的处理时间需结合编码与跳帧另行判断。
+
+程序把同城基线达到 20 ms 作为排查提示，阈值属于经验值。运营商不同只说明两端接入网不同，无法据此认定跨网导致卡顿。[浙江省通信管理局记录的宁波案例](https://zjca.miit.gov.cn/xwdt/gzdt/qydt/art/2025/art_125bc1407e4e4a2baa03b5e47d53eaa1.html)展示了互联路径改变对时延的影响，具体家庭线路仍需实测。
 
 ### 诊断数据范围
 
 两端完成身份确认后，支持诊断的控制端在原加密连接内发送固定 23 字节的 QUIC 数据报。被控端收到请求后才回报。每端每秒最多发送一次，内容仅含协议标识、角色、序号、丢包和图形计数。超过约 4 秒未收到的对端数据不再展示。统计缺失不会阻止远程桌面连接。
 
-「复制诊断」由用户手动操作，包含本机参考距离、统计和建议，不包含连接码、IP、端口、账户、设备名、窗口内容或剪贴板原文。程序不会主动向第三方发送诊断。
+「复制诊断」由用户手动操作，包含可识别的运营商品牌或 AS 号、粗略估距、统计和建议，不包含地区名、坐标、连接码、IP、端口、账户、设备名、窗口内容或剪贴板原文。程序不会主动向第三方发送诊断。分享截图前注意遮挡地区和地址。
+
+[IP Geolocation by DB-IP](https://db-ip.com) · [GeoNames](https://www.geonames.org/) · [ip2region](https://github.com/lionsoul2014/ip2region) · [城市代码](https://github.com/modood/Administrative-divisions-of-China) · [快照、修改与许可](data/README.md)
 
 ## 使用条件和边界
 
@@ -81,10 +95,10 @@ Windows 的 mstsc  → 127.0.0.2 动态端口 → QUIC / TLS 1.3 → Windows 端
 
 每次配对都生成新的临时身份，双方用连接码里的公钥验证对端。每条桌面 TCP 连接对应一条 QUIC 双向流，程序不转发原生 RDP-UDP 附加通道。详细设置见 [微软的 Mac 客户端说明](https://learn.microsoft.com/en-us/previous-versions/remote-desktop-client/remote-desktop-macos)。
 
-## v1.2.0 验证范围
+## v1.2.1 验证范围
 
 - 在 Windows 上构建 Win64 程序并交叉编译 Intel Mac 应用。Mac 端检查 AppKit 编译、Mach-O 架构与最低系统、系统依赖、临时签名完整性和 ZIP 可执行权限。此版没有在 macOS 真机启动。
-- 在本机用 Mac 客户端的 Rust 网络模块与 Go 被控端做 IPv6 回环测试，覆盖延迟点击、双向握手、错误密钥拒绝、传输、重连、诊断数据及旧版兼容。在 Windows 上验证单端模拟丢包的方向和桌面服务登录前的握手。回显测试中的帧率为合成读数，Windows 原生计数器另行测试。
+- 在本机用 Mac 客户端的 Rust 网络模块与 Go 被控端做 IPv6 回环测试，覆盖延迟点击、双向握手、错误密钥拒绝、传输、重连、诊断数据及旧版兼容。在 Windows 上验证单端模拟丢包的方向和桌面服务登录前的握手。回显测试中的帧率为合成读数，本版未通过账户登录验证实际桌面的帧率。
 - 未覆盖实际 Catalina 桌面、微软客户端自动启动、两条家庭宽带之间的连通性或用户登录。
 
 ## 构建 Mac 版
@@ -103,7 +117,7 @@ cargo test --locked --release --manifest-path macos/Cargo.toml --target x86_64-a
 
 ```bash
 export RDP6_GO_PEER="$(mktemp -d)/rdp6-local-host"
-CGO_ENABLED=0 go test -c -o "$RDP6_GO_PEER" pair.go tunnel.go diagnostics.go mac_interop_test.go mac_interop_darwin_test.go
+CGO_ENABLED=0 go test -c -o "$RDP6_GO_PEER" pair.go tunnel.go diagnostics.go baseline.go route.go mac_interop_test.go mac_interop_darwin_test.go
 cargo test --locked --release --manifest-path macos/Cargo.toml --target x86_64-apple-darwin --test go_v1 -- --ignored --nocapture
 ```
 
@@ -133,7 +147,7 @@ cargo test --locked --release --manifest-path macos/Cargo.toml --target x86_64-a
 要在 Windows 上检查 Mac 端的网络代码，可安装 Rust 后执行以下命令。测试使用 Go 被控端和回显服务，测试中的真实本机 RDP 协商需要另外设置 `RDP6_CHECK_LOCAL_WINDOWS=1` 并移除 `--skip windows_v1_local_rdp`，只访问本机已有的服务。
 
     $env:RDP6_GO_PEER = Join-Path $env:TEMP ("rdp6-peer-" + [guid]::NewGuid() + ".exe")
-    go test -c -o "$env:RDP6_GO_PEER" pair.go tunnel.go diagnostics.go network_windows.go mac_interop_test.go
+    go test -c -o "$env:RDP6_GO_PEER" pair.go tunnel.go diagnostics.go baseline.go route.go network_windows.go mac_interop_test.go
     cargo test --locked --release --manifest-path macos/Cargo.toml --lib
     cargo test --locked --release --manifest-path macos/Cargo.toml --test go_v1 -- --ignored --nocapture --skip windows_v1_local_rdp
     Remove-Item -LiteralPath $env:RDP6_GO_PEER
@@ -143,9 +157,11 @@ cargo test --locked --release --manifest-path macos/Cargo.toml --target x86_64-a
 
     go run icon.go
     go install github.com/tc-hib/go-winres@v0.3.3
-    & "$(go env GOPATH)\bin\go-winres.exe" simply --arch amd64 --manifest gui --product-version 1.2.0 --file-version 1.2.0 --file-description "RDP6 家宽远程桌面" --product-name RDP6 --original-filename RDP6.exe --icon app.png
+    & "$(go env GOPATH)\bin\go-winres.exe" simply --arch amd64 --manifest gui --product-version 1.2.1 --file-version 1.2.1 --file-description "RDP6 家宽远程桌面" --product-name RDP6 --original-filename RDP6.exe --icon app.png
 
 ## 结构
+
+- route.go 和 macos/src/route.rs 在两端读取 [data/ipv6.bin](data/README.md)。该索引已随源码提供，日常构建不需要重新下载或生成。baseline.go 和 macos/src/baseline.rs 在本地选取稳定的低延迟样本。
 
 - diagnostics.go 和 macos/src/diagnostics.rs 以同一格式交换统计、计算时间窗口并生成排查建议。graphics_windows.go 使用 Windows 自带的 WTS 和 PDH 接口读取单一活动远程会话的图形计数器。
 - macos/src 包含 Mac 原生 AppKit 界面、临时连接码、TLS 认证、QUIC 隧道与微软客户端启动逻辑。macos/tests/go_v1.rs 对接 Windows 主机逻辑。

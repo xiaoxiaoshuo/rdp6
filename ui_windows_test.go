@@ -126,10 +126,12 @@ func TestWindow(t *testing.T) {
 	w.setPage(onlinePage)
 	w.stats = dashboard{elapsed: 1363 * time.Second, rtt: 23800 * time.Microsecond, minimum: 6500 * time.Microsecond, swing: 19 * time.Millisecond,
 		up: 8.26, down: 0.35, sent: 2182 << 20, received: 64 << 20, pictureLoss: 24, controlLoss: 0,
-		frames: graphics{300, 295, 64, 0, 0, 0}, active: true, remote: true}
+		frames: graphics{300, 295, 64, 0, 0, 0}, active: true, remote: true,
+		route: sampleRoute("240e:389::", "2409:8a1e::"),
+		band:  latencyBand{count: 60, low: 6600 * time.Microsecond, high: 7200 * time.Microsecond, center: 6900 * time.Microsecond}}
 	on(w.controls[idCopyStats], true)
 	w.notice = "正在转发远程桌面数据"
-	renderExample(t, w, "online", []int{idHelp, idStop, idDistance, idCopyStats})
+	renderExample(t, w, "online", []int{idHelp, idStop, idCopyStats})
 	w.entry = "127.0.0.2:53840"
 	w.local.side = viewerSide
 	w.setPage(onlinePage)
@@ -139,7 +141,8 @@ func TestWindow(t *testing.T) {
 	w.stats.rtt = 8 * time.Millisecond
 	w.stats.swing = 3200 * time.Microsecond
 	w.stats.pictureLoss = 0
-	renderExample(t, w, "online-viewer", []int{idHelp, idStop, idDistance, idCopyStats, idDesktop})
+	w.stats.route = sampleRoute("240e:390::", "240e:389::")
+	renderExample(t, w, "online-viewer", []int{idHelp, idStop, idCopyStats, idDesktop})
 	w.local.side = hostSide
 	w.events = make(chan event, 2)
 	w.idleUntil = time.Now().Add(-time.Second)

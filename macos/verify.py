@@ -52,13 +52,16 @@ def bundle(archive):
             require(not stat.S_ISLNK(info.external_attr >> 16), "Unexpected symbolic link")
         plist = plistlib.loads(package.read(prefix + "Info.plist"))
         for k, v in {"LSMinimumSystemVersion": "10.15", "CFBundlePackageType": "APPL",
-                     "CFBundleShortVersionString": "1.2.0", "CFBundleVersion": "120", "CFBundleExecutable": "RDP6",
+                     "CFBundleShortVersionString": "1.2.1", "CFBundleVersion": "121", "CFBundleExecutable": "RDP6",
                      "CFBundleIdentifier": "io.github.xiaoxiaoshuo.rdp6"}.items():
             require(plist.get(k) == v, f"Unexpected {k}")
         icon = package.read(prefix + "Resources/" + plist["CFBundleIconFile"])
         require(icon[:4] == b"icns" and len(icon) == int.from_bytes(icon[4:8], "big"), "Bad icon")
         require(package.getinfo(exe).external_attr >> 16 & 0o111, "Missing executable mode")
         require("README-zh.txt" in names and "THIRD-PARTY-NOTICES.txt" in names, "Missing instructions or licenses")
+        notices = package.read("THIRD-PARTY-NOTICES.txt")
+        require(package.read(prefix + "Resources/THIRD-PARTY-NOTICES.txt") == notices, "Missing in-app notices")
+        require(b"IP Geolocation by DB-IP" in notices and b"GeoNames" in notices, "Missing network data credits")
         binary(package.read(exe))
     print("ZIP SHA256", hashlib.sha256(archive.read_bytes()).hexdigest())
 

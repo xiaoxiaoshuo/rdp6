@@ -17,6 +17,7 @@ install -m 755 "$CARGO_TARGET_DIR/$target/release/rdp6-mac" "$app/Contents/MacOS
 install -m 644 Info.plist "$app/Contents/Info.plist"
 install -m 644 RDP6.icns "$app/Contents/Resources/RDP6.icns"
 install -m 644 README-zh.txt THIRD-PARTY-NOTICES.txt "$stage/"
+install -m 644 THIRD-PARTY-NOTICES.txt "$app/Contents/Resources/"
 plutil -lint "$app/Contents/Info.plist"
 codesign --force --sign - --timestamp=none "$app"
 codesign --verify --strict --verbose=2 "$app"

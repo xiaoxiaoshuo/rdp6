@@ -1,5 +1,9 @@
 //! Connection-only metrics. The host emits one bounded R6D1 datagram per second
 //! after the viewer opts in. All time differences use local monotonic clocks.
+use crate::{
+    baseline::{Band, Window},
+    route::Route,
+};
 use quinn::Connection;
 use std::{
     collections::VecDeque,
@@ -57,6 +61,8 @@ impl Reading {
 
 #[derive(Clone, Copy, Debug)]
 pub struct Dashboard {
+    pub route: Route,
+    pub band: Band,
     pub elapsed: Duration,
     pub rtt: Duration,
     pub minimum: Duration,
@@ -72,18 +78,25 @@ pub struct Dashboard {
 }
 
 pub(crate) struct Monitor {
+    route: Route,
+    window: Window,
     start: Instant,
     history: VecDeque<Reading>,
     host: Option<HostReport>,
     seq: u32,
 }
 impl Monitor {
-    pub fn new(conn: &Connection) -> Self {
-        Self::from_sample(Reading::sample(conn))
+    pub fn new(conn: &Connection, route: Route) -> Self {
+        Self {
+            route,
+            ..Self::from_sample(Reading::sample(conn))
+        }
     }
     fn from_sample(initial: Reading) -> Self {
         Self {
             start: initial.at,
+            window: Window::default(),
+            route: Route::default(),
             history: VecDeque::from([initial]),
             host: None,
             seq: 0,
@@ -109,6 +122,7 @@ impl Monitor {
 
     fn add(&mut self, now: Reading, active: bool) -> Dashboard {
         let mut rates = None;
+        let mut fresh = false;
         if let Some(last) = self.history.back() {
             let dt = now.at.saturating_duration_since(last.at).as_secs_f64();
             if dt <= 0.
@@ -118,7 +132,10 @@ impl Monitor {
                 || now.packets < last.packets
             {
                 self.history.clear();
+                self.window = Window::default();
             } else {
+                // Do not count stale RTT values while either direction is quiet.
+                fresh = now.received > last.received && now.sent > last.sent;
                 rates = Some((
                     (now.sent - last.sent) as f64 * 8. / 1e6 / dt,
                     (now.received - last.received) as f64 * 8. / 1e6 / dt,
@@ -154,6 +171,8 @@ impl Monitor {
             .filter(|v| now.at.saturating_duration_since(v.arrival) < Duration::from_secs(4));
         Dashboard {
             elapsed: now.at.saturating_duration_since(self.start),
+            route: self.route,
+            band: self.window.update(now.at, now.rtt, fresh),
             rtt: now.rtt,
             minimum: now.minimum,
             swing,
@@ -195,16 +214,6 @@ fn tenths(v: u16) -> String {
         format!("{:.1}", f64::from(v) / 10.)
     }
 }
-pub fn reference(text: &str) -> (u32, String) {
-    if text.trim().is_empty() {
-        return (0, "可填已知距离，不按延迟推算位置".into());
-    }
-    match text.trim().parse::<u32>() {
-        Ok(km @ 1..=20000) => (km, format!("理想光纤往返约 {:.2} ms", km as f64 / 100.)),
-        _ => (0, "请填 1 到 20000 的整数，或留空".into()),
-    }
-}
-
 impl Dashboard {
     pub fn elapsed_text(&self) -> String {
         let s = self.elapsed.as_secs();
@@ -228,7 +237,13 @@ impl Dashboard {
             format!("+{}", ms(self.rtt.saturating_sub(self.minimum))),
         ]
     }
-    pub fn advice(&self, km: u32) -> (&'static str, &'static str, bool) {
+    pub fn above_baseline(&self) -> String {
+        if !self.band.stable() {
+            return "—".into();
+        }
+        format!("+{}", ms(self.rtt.saturating_sub(self.band.center)))
+    }
+    pub fn advice(&self) -> (&'static str, &'static str, bool) {
         let f = self.frames;
         let positive = |v: u16| v != NA && v > 0;
         let high = |v: u16| v != NA && v >= 100;
@@ -277,8 +292,13 @@ impl Dashboard {
                 true,
             );
         }
+        let baseline = if self.band.stable() {
+            self.band.center
+        } else {
+            self.minimum
+        };
         if self.swing.unwrap_or_default() >= Duration::from_millis(15)
-            || self.rtt.saturating_sub(self.minimum) >= Duration::from_millis(15)
+            || self.rtt.saturating_sub(baseline) >= Duration::from_millis(15)
         {
             return (
                 "延迟有波动",
@@ -286,13 +306,14 @@ impl Dashboard {
                 true,
             );
         }
-        let local = (1..=50).contains(&km);
-        if local && self.minimum >= Duration::from_millis(20) {
-            return (
-                "同城基线偏高",
-                "先用网线空载对比。若一直偏高，再对比同运营商和跨网路径。",
-                true,
-            );
+        let local = self.route.same_city();
+        if local && self.band.stable() && self.band.center >= Duration::from_millis(20) {
+            let hint = if self.route.relation() == "跨运营商" {
+                "两端运营商不同。先用网线空载复测，再换同运营商网络对比。"
+            } else {
+                "先用网线空载复测。若延迟仍高，检查宽带接入或运营商绕路。"
+            };
+            return ("同城基线偏高", hint, true);
         }
         if self.rtt >= Duration::from_millis(80) {
             return (
@@ -348,19 +369,18 @@ impl Dashboard {
             tenths(f[CLIENT])
         )
     }
-    pub fn summary(&self, distance: &str) -> String {
-        let (km, optical) = reference(distance);
-        let reference = if km > 0 {
-            format!("{km} km（手动参考）  {optical}")
-        } else {
-            "未设".into()
-        };
-        let (title, detail, _) = self.advice(km);
+    pub fn summary(&self) -> String {
+        let (title, detail, _) = self.advice();
         let v = self.values();
         let f = self.frames;
         [
-            format!("RDP6 v1.2.0 · IPv6 直连 · {}", self.elapsed_text()),
-            format!("参考距离  {reference}"),
+            format!("RDP6 v1.2.1 · IPv6 直连 · {}", self.elapsed_text()),
+            self.route.summary(&self.band),
+            format!(
+                "稳定基线  {}  高于基线 {}",
+                self.band.description(),
+                self.above_baseline()
+            ),
             format!(
                 "往返  {}  最低  {}  增量  {}  近 10 秒波动  {}",
                 v[0], v[1], v[11], v[2]
@@ -463,14 +483,19 @@ mod tests {
             let d = m.add(reading(t + i * SECOND, 8, u64::from(i) * 10, 1), true);
             if i == 14 {
                 assert_eq!(d.swing, Some(Duration::ZERO));
+                assert!(d.band.stable());
+                assert_eq!(d.band.center, Duration::from_millis(8));
             }
         }
         assert_eq!(m.history.len(), 11);
-        let d = m.add(reading(t + 19 * SECOND, 8, 150, 1), true);
+        let d = m.add(reading(t + 15 * SECOND, 8, 140, 1), true);
+        assert_eq!(d.band.count, 13);
+        let d = m.add(reading(t + 20 * SECOND, 8, 150, 1), true);
+        assert_eq!(d.band.count, 0);
         assert!(d.swing.is_none() && d.rates.is_none() && d.control_loss == NA);
-        let d = m.add(reading(t + 20 * SECOND, 8, 170, 50), true);
+        let d = m.add(reading(t + 21 * SECOND, 8, 170, 50), true);
         assert_eq!(d.control_loss, 10000);
-        let d = m.add(reading(t + 21 * SECOND, 8, 1, 0), true);
+        let d = m.add(reading(t + 22 * SECOND, 8, 1, 0), true);
         assert!(d.swing.is_none() && d.rates.is_none() && d.control_loss == NA);
     }
 
@@ -481,54 +506,56 @@ mod tests {
         let mut d = m.add(reading(t + SECOND, 9, 30, 0), true);
         d.remote = true;
         d.frames = [300, 295, 64, 0, 0, 0];
-        assert_eq!(d.advice(50).0, "未见明显瓶颈");
+        assert_eq!(d.advice().0, "未见明显瓶颈");
         assert_eq!(d.values()[8], "—");
         assert_eq!(d.values()[9], "0.00%");
         d.rtt = Duration::from_micros(23800);
-        assert_eq!(d.advice(50).0, "延迟有波动");
+        assert_eq!(d.advice().0, "延迟有波动");
         d.minimum = Duration::from_millis(22);
-        assert_eq!(d.advice(50).0, "同城基线偏高");
-        assert_eq!(d.advice(0).0, "未见明显瓶颈");
+        d.route = Route::new(
+            "240e:389::".parse().unwrap(),
+            "2409:8a1e::".parse().unwrap(),
+        );
+        d.band = Band {
+            count: 60,
+            low: d.minimum,
+            high: d.minimum,
+            center: d.minimum,
+        };
+        assert_eq!(d.advice().0, "同城基线偏高");
+        assert!(d.advice().1.contains("运营商不同"));
+        let text = d.summary();
+        assert!(
+            text.contains("中国电信")
+                && text.contains("跨运营商")
+                && text.contains("同城约 0–60 km")
+        );
+        assert!(!text.contains("上海") && !text.contains("240e:") && !text.contains("R6-"));
+        d.route = Route::default();
+        assert_eq!(d.advice().0, "未见明显瓶颈");
         d.frames[CLIENT] = 10;
-        assert_eq!(d.advice(50).0, "控制端处理偏慢");
+        assert_eq!(d.advice().0, "控制端处理偏慢");
         d.frames[ENCODING] = 330;
-        assert_eq!(d.advice(50).0, "主机图形处理偏慢");
+        assert_eq!(d.advice().0, "主机图形处理偏慢");
         d.frames[NETWORK] = 10;
-        assert_eq!(d.advice(50).0, "网络导致跳帧");
+        assert_eq!(d.advice().0, "网络导致跳帧");
         d.control_loss = 100;
-        assert_eq!(d.advice(50).0, "操作方向有丢包");
+        assert_eq!(d.advice().0, "操作方向有丢包");
         d.picture_loss = 225;
-        assert_eq!(d.advice(50).0, "画面方向有丢包");
+        assert_eq!(d.advice().0, "画面方向有丢包");
         d.active = false;
-        assert_eq!(d.advice(50).0, "等待桌面连接");
+        assert_eq!(d.advice().0, "等待桌面连接");
         d.active = true;
         d.picture_loss = NA;
         d.control_loss = 0;
         d.frames = [0; 6];
-        assert_eq!(d.advice(0).0, "画面更新较少");
+        assert_eq!(d.advice().0, "画面更新较少");
         d.frames = [NA; 6];
-        assert_eq!(d.advice(0).0, "正在观察链路");
+        assert_eq!(d.advice().0, "正在观察链路");
         d.remote = false;
         d.elapsed = 90 * SECOND;
-        assert_eq!(d.advice(0).0, "仅有本端统计");
+        assert_eq!(d.advice().0, "仅有本端统计");
         assert_eq!(d.elapsed_text(), "00:01:30");
-        assert!(d.summary("50").contains("0.50 ms"));
-        for raw in [
-            "",
-            "0",
-            "-3",
-            "20001",
-            "127.0.0.1:53211",
-            "R6-private\n账户",
-        ] {
-            assert_eq!(reference(raw).0, 0);
-            let text = d.summary(raw);
-            assert!(
-                text.contains("参考距离  未设")
-                    && !text.contains("127.0.")
-                    && !text.contains("R6-")
-                    && !text.contains("账户")
-            );
-        }
+        assert!(d.summary().contains("地理距离未知"));
     }
 }

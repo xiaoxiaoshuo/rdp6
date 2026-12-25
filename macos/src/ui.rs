@@ -13,7 +13,7 @@ use objc2_foundation::{
     NSString, NSTimer,
 };
 use rdp6_mac::{
-    diagnostics::{Dashboard, reference},
+    diagnostics::Dashboard,
     pair::{self, Adapter, Card, Invitation},
     rdp::ConnectionFile,
     tunnel::{self, Event},
@@ -65,8 +65,11 @@ struct Controls {
     pair_views: Vec<Retained<NSView>>,
     online_views: Vec<Retained<NSView>>,
     metrics: Vec<Text>,
-    distance: Text,
-    optical: Text,
+    here: Text,
+    there: Text,
+    relation: Text,
+    estimate: Text,
+    range: Text,
     uptime: Text,
     advice: Text,
     detail: Text,
@@ -172,7 +175,7 @@ impl Controls {
             true,
         );
         muted(
-            "RDP6   /   v1.2.0     ·     IPv6 直连",
+            "RDP6   /   v1.2.1     ·     IPv6 直连",
             rect(527., 29., 198., 20.),
         );
         muted(
@@ -225,26 +228,37 @@ impl Controls {
         let pair_views = views_since(initial);
         let online_start = view.subviews().count();
 
-        label("连接诊断", rect(26., 16., 130., 34.), 23., true);
-        let uptime = muted("", rect(159., 25., 341., 20.));
+        label("连接诊断", rect(26., 10., 130., 34.), 23., true);
+        let uptime = muted("", rect(159., 19., 341., 20.));
         muted(
-            "RDP6   /   v1.2.0     ·     IPv6 直连",
-            rect(527., 25., 198., 20.),
+            "RDP6   /   v1.2.1     ·     IPv6 直连",
+            rect(527., 19., 198., 20.),
         );
+        let here = label("", rect(27., 46., 210., 22.), 13., true);
+        let there = label("", rect(243., 46., 210., 22.), 13., true);
+        let relation = label("", rect(463., 46., 79., 22.), 13., true);
+        relation.setTextColor(Some(&NSColor::systemBlueColor()));
+        let estimate = label("", rect(544., 46., 181., 22.), 13., true);
+        let source = ns(
+            "按 IPv6 离线估算。同城范围取自区县间距，跨城约为两地中心直线距离，省级范围误差较大。\nIP Geolocation by DB-IP (https://db-ip.com) · GeoNames · ip2region",
+        );
+        for item in [&here, &there, &relation, &estimate] {
+            item.setToolTip(Some(&source));
+        }
         let mut metrics = Vec::with_capacity(12);
         let column = |i: usize| 27. + 175. * i as f64;
-        for (i, name) in ["往返延迟", "本次最低", "近 10 秒波动", "主机输出帧率"]
+        for (i, name) in ["往返延迟", "稳定基线", "近 10 秒波动", "主机输出帧率"]
             .iter()
             .enumerate()
         {
-            muted(name, rect(column(i), 60., 166., 20.));
-            let value = label("—", rect(column(i), 81., 166., 31.), 21., true);
+            muted(name, rect(column(i), 76., 166., 20.));
+            let value = label("—", rect(column(i), 96., 166., 31.), 21., true);
             if i == 0 {
                 value.setTextColor(Some(&NSColor::systemBlueColor()))
             }
             metrics.push(value);
         }
-        line(116.);
+        line(127.);
         for (i, name) in [
             "上行",
             "下行",
@@ -253,29 +267,25 @@ impl Controls {
             "画面丢包",
             "操作丢包",
             "主机编码",
-            "高于最低",
+            "高于基线",
         ]
         .iter()
         .enumerate()
         {
             let x = column(i % 4);
-            let top = 131. + 31. * (i / 4) as f64;
+            let top = 140. + 29. * (i / 4) as f64;
             muted(name, rect(x, top, 56., 22.));
             metrics.push(label("—", rect(x + 56., top - 1., 116., 23.), 13., true));
         }
-        muted("参考距离", rect(27., 200., 66., 22.));
-        let distance = field(194., 68., "可选", true);
-        distance.setFrame(rect(91., 194., 68., 25.));
-        distance.setFont(Some(&NSFont::systemFontOfSize(13.)));
-        set(&distance, "50");
-        muted("km", rect(166., 200., 36., 22.));
-        let optical = muted("", rect(206., 200., 294., 22.));
-        muted("距离可改或清空，仅供本机参考", rect(516., 200., 206., 22.));
+        let range = muted("", rect(27., 201., 692., 22.));
         line(231.);
         let advice = label("正在采样", rect(27., 244., 686., 25.), 16., true);
         let detail = label("", rect(27., 272., 686., 23.), 13., false);
         let copy_stats = button(COPY_STATS, "复制诊断", 22., 309., 130.);
-        muted("仅复制统计数据和排查建议", rect(163., 319., 363., 21.));
+        muted(
+            "含运营商和估距，不含地区名、地址或连接码",
+            rect(163., 319., 363., 21.),
+        );
         let online_views = views_since(online_start);
         for widget in &online_views {
             widget.setHidden(true);
@@ -300,8 +310,11 @@ impl Controls {
             pair_views,
             online_views,
             metrics,
-            distance,
-            optical,
+            here,
+            there,
+            relation,
+            estimate,
+            range,
             uptime,
             advice,
             detail,
@@ -332,13 +345,6 @@ impl Controls {
         }
     }
 
-    fn raw_distance(&self) -> String {
-        match self.distance.currentEditor() {
-            Some(editor) => editor.string().to_string(),
-            None => self.distance.stringValue().to_string(),
-        }
-    }
-
     fn page(&self, online: bool) {
         for widget in &self.pair_views {
             widget.setHidden(online);
@@ -351,7 +357,10 @@ impl Controls {
             for field in &self.metrics {
                 set(field, "—");
             }
-            set(&self.optical, &reference(&self.raw_distance()).1);
+            set(&self.here, "正在离线识别网络…");
+            for text in [&self.there, &self.relation, &self.estimate, &self.range] {
+                set(text, "");
+            }
             set(&self.uptime, "已连接  00:00:00");
             set(&self.advice, "正在采样");
             self.advice.setTextColor(Some(&NSColor::systemBlueColor()));
@@ -361,18 +370,38 @@ impl Controls {
 
     fn show_data(&self, d: &Dashboard) {
         set(&self.uptime, &format!("已连接  {}", d.elapsed_text()));
-        for (field, value) in self.metrics.iter().zip(d.values()) {
+        set(&self.here, &format!("本机  {}", d.route.here.caption()));
+        set(&self.there, &format!("对端  {}", d.route.there.caption()));
+        set(&self.relation, d.route.relation());
+        set(
+            &self.estimate,
+            &format!("估距  {}", d.route.distance(&d.band)),
+        );
+        let mut values = d.values();
+        let interval = if d.band.count >= 10 {
+            format!(
+                "{:.1}–{:.1} ms",
+                d.band.low.as_secs_f64() * 1000.,
+                d.band.high.as_secs_f64() * 1000.
+            )
+        } else {
+            "—".into()
+        };
+        set(
+            &self.range,
+            &format!(
+                "最低  {}      低延迟区间  {interval}      近 60 秒有效样本  {}      地区及距离均为离线粗估",
+                values[1], d.band.count
+            ),
+        );
+        values[1] = d.band.label();
+        values[11] = d.above_baseline();
+        for (field, value) in self.metrics.iter().zip(values) {
             set(field, &value);
         }
         set(&self.stats, &d.graphics_text());
         self.copy_stats.setEnabled(true);
-        self.show_advice(d);
-    }
-
-    fn show_advice(&self, d: &Dashboard) {
-        let (km, optical) = reference(&self.raw_distance());
-        let (title, detail, warn) = d.advice(km);
-        set(&self.optical, &optical);
+        let (title, detail, warn) = d.advice();
         set(&self.advice, title);
         let color = if warn {
             NSColor::systemOrangeColor()
@@ -631,7 +660,7 @@ impl Model {
                 if let Some(d) = &self.dashboard {
                     set(
                         &ui.status,
-                        if copy(&d.summary(&ui.raw_distance())) {
+                        if copy(&d.summary()) {
                             "已复制统计和建议，未包含地址、连接码或账户。"
                         } else {
                             "无法复制诊断，请重试。"
@@ -660,11 +689,6 @@ impl Model {
         if self.events.is_none() {
             self.validate(ui);
             return;
-        }
-        if let Some(d) = &self.dashboard {
-            if ui.distance.currentEditor().is_some() {
-                ui.show_advice(d);
-            }
         }
         while let Some(events) = &self.events {
             let event = match events.try_recv() {
@@ -721,11 +745,13 @@ fn smoke_setup(ui: &Controls, model: &mut Model) {
     ui.interfaces.selectItemAtIndex(0);
     ui.pairing(false);
     ui.page(true);
-    assert!(ui.theirs.isHidden() && !ui.distance.isHidden() && !ui.disconnect.isHidden());
+    assert!(ui.theirs.isHidden() && !ui.estimate.isHidden() && !ui.disconnect.isHidden());
     assert_eq!(ui.metrics.len(), 12);
-    assert_eq!(reference(&ui.raw_distance()).0, 50);
+    for item in [&ui.here, &ui.there, &ui.relation, &ui.estimate, &ui.range] {
+        assert!(!item.isHidden() && !item.isEditable());
+    }
     ui.pairing(true);
-    assert!(ui.distance.isHidden() && !ui.theirs.isHidden());
+    assert!(ui.estimate.isHidden() && !ui.theirs.isHidden());
     set(&ui.mine, &local.card.code());
     set(&ui.theirs, &host.card.code());
     let expected = local.card.digits(&host.card);

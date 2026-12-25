@@ -1,6 +1,7 @@
 use crate::{
     diagnostics::{Dashboard, Monitor},
     pair::{self, Card, Invitation, PROBE},
+    route::Route,
     tls,
 };
 use anyhow::{Context, Result, bail, ensure};
@@ -172,7 +173,8 @@ pub async fn run(
         .await
         .context("Windows 端确认超时")?
         .context("Windows 端未接受本次配对")?;
-        process(conn, &events).await
+        let route = Route::new(*i.card.addr.ip(), *peer.addr.ip());
+        process(conn, &events, route).await
     };
     let result = tokio::select! {
         biased;
@@ -184,7 +186,7 @@ pub async fn run(
     result
 }
 
-async fn process(conn: Connection, events: &Sender<Event>) -> Result<()> {
+async fn process(conn: Connection, events: &Sender<Event>, route: Route) -> Result<()> {
     // macOS configures 127.0.0.1 by default; Windows uses a different loopback alias.
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
         .await
@@ -193,7 +195,7 @@ async fn process(conn: Connection, events: &Sender<Event>) -> Result<()> {
     let mut tasks = JoinSet::new();
     let mut stats = tokio::time::interval_at(Instant::now() + SEC, SEC);
     stats.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-    let mut monitor = Monitor::new(&conn);
+    let mut monitor = Monitor::new(&conn, route);
     let mut exchange = conn.max_datagram_size().is_some();
     let mut idle = Instant::now();
     loop {
