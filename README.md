@@ -17,6 +17,8 @@
 4. Mac 会尝试打开微软远程桌面。如果没有自动弹出，在 RDP6 点「复制入口」，到微软应用中选「添加电脑」，把完整的 `127.0.0.1:端口` 粘贴到「PC 名称」。仅在微软客户端里登录 Windows。
 5. 使用过程中保留两边的 RDP6 窗口。结束时点「断开连接」。再次配对必须使用新码，旧入口不能复用。
 
+![Mac 原生窗口在本机自检时的预览，连接码仅用于回环测试](docs/mac-home.png)
+
 若两端均使用 Windows，分别选择「控制端」和「被控端」，以同样步骤配对，控制端由系统的 mstsc 打开桌面。
 
 ![Windows 端角色选择，网卡地址为示例](docs/home.png)
@@ -43,6 +45,13 @@ Windows 的 mstsc  → 127.0.0.2 动态端口 → QUIC / TLS 1.3 → Windows 端
 ```
 
 每次配对都生成新的临时身份，双方用连接码里的公钥验证对端。每条桌面 TCP 连接对应一条 QUIC 双向流，程序不转发原生 RDP-UDP 附加通道。详细设置见 [微软的 Mac 客户端说明](https://learn.microsoft.com/en-us/previous-versions/remote-desktop-client/remote-desktop-macos)。
+
+## v1.1.0 验证记录
+
+- [GitHub 上的 Intel Mac 任务](https://github.com/xiaoxiaoshuo/rdp6/actions/runs/51718016900)在 macOS 15.8.3 构建了发布包。解压后临时签名验证、AppKit 启动、配对窗口状态检查及 7 项单元测试通过。可执行文件和 Info.plist 的最低系统版本均为 10.15。
+- 该任务最后一步因运行环境缺少 Go 而未能执行跨语言测试，整次任务显示失败。仓库验证脚本已补充 Go 安装步骤，只做了静态检查，未再次触发。该修正没有改动应用代码。
+- Windows 本机使用相同的 Mac 网络模块与 Go v1 被控端代码进行回环测试，覆盖连接码、双向认证、延迟点击、数据回传、重连与错误密钥拒绝。对本机 RDP 服务的握手在账号登录前结束。
+- 验证未覆盖 Catalina 真机、微软客户端自动打开、两条宽带之间的实际连通性和用户登录。上方 Mac 窗口预览来自测试时的本机回环数据。
 
 ## 构建 Mac 版
 
@@ -86,6 +95,15 @@ cargo test --locked --release --manifest-path macos/Cargo.toml --target x86_64-a
     $env:RDP6_CHECK_LOCAL_WINDOWS="1"
     go test -v -run "TestWindowsService|TestLocalAdapterPath" .
     Remove-Item Env:RDP6_CHECK_LOCAL_WINDOWS
+
+要在 Windows 上检查 Mac 端的网络代码，可安装 Rust 后执行以下命令。测试使用 Go 被控端和回显服务，测试中的真实本机 RDP 协商需要另外设置 `RDP6_CHECK_LOCAL_WINDOWS=1` 并移除 `--skip windows_v1_local_rdp`，只访问本机已有的服务。
+
+    $env:RDP6_GO_PEER = Join-Path $env:TEMP ("rdp6-peer-" + [guid]::NewGuid() + ".exe")
+    go test -c -o "$env:RDP6_GO_PEER" pair.go tunnel.go network_windows.go mac_interop_test.go
+    cargo test --locked --release --manifest-path macos/Cargo.toml --lib
+    cargo test --locked --release --manifest-path macos/Cargo.toml --test go_v1 -- --ignored --nocapture --skip windows_v1_local_rdp
+    Remove-Item -LiteralPath $env:RDP6_GO_PEER
+    Remove-Item Env:RDP6_GO_PEER
 
 已包含图标及版本资源 rsrc_windows_amd64.syso。若要从零生成，先执行以下命令，然后重新构建。
 

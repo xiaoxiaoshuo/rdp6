@@ -70,6 +70,13 @@ jobs:
         shell: bash
         run: cargo test --locked --release --manifest-path macos/Cargo.toml --target x86_64-apple-darwin --lib
 
+      - name: Install the Go host test toolchain
+        if: always() && !cancelled()
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
       - name: Connect the Mac controller to the v1 Go host on IPv6 loopback
         if: always() && !cancelled()
         shell: bash
