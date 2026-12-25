@@ -124,9 +124,23 @@ func TestWindow(t *testing.T) {
 	}
 	w.local = host
 	w.setPage(onlinePage)
-	w.stats = "往返 36.2 ms       发送 15.33 MiB       接收 0.78 MiB"
+	w.stats = dashboard{elapsed: 1363 * time.Second, rtt: 23800 * time.Microsecond, minimum: 6500 * time.Microsecond, swing: 19 * time.Millisecond,
+		up: 8.26, down: 0.35, sent: 2182 << 20, received: 64 << 20, pictureLoss: 24, controlLoss: 0,
+		frames: graphics{300, 295, 64, 0, 0, 0}, active: true, remote: true}
+	on(w.controls[idCopyStats], true)
 	w.notice = "正在转发远程桌面数据"
-	renderExample(t, w, "online", []int{idHelp, idStop})
+	renderExample(t, w, "online", []int{idHelp, idStop, idDistance, idCopyStats})
+	w.entry = "127.0.0.2:53840"
+	w.local.side = viewerSide
+	w.setPage(onlinePage)
+	on(w.controls[idCopyStats], true)
+	w.stats.up, w.stats.down = w.stats.down, w.stats.up
+	w.stats.sent, w.stats.received = w.stats.received, w.stats.sent
+	w.stats.rtt = 8 * time.Millisecond
+	w.stats.swing = 3200 * time.Microsecond
+	w.stats.pictureLoss = 0
+	renderExample(t, w, "online-viewer", []int{idHelp, idStop, idDistance, idCopyStats, idDesktop})
+	w.local.side = hostSide
 	w.events = make(chan event, 2)
 	w.idleUntil = time.Now().Add(-time.Second)
 	w.events <- event{status: status{stage: "active"}}

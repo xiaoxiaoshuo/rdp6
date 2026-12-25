@@ -33,6 +33,9 @@ const (
 	idBack
 	idStop
 	idDesktop
+	idDistance
+	idCopyStats
+	idStatsText
 )
 
 type event struct {
@@ -40,26 +43,27 @@ type event struct {
 	err error
 }
 type window struct {
-	module                          windows.Handle
-	h                               uintptr
-	scale                           float64
-	controls, fonts, brushes        map[int]uintptr
-	page                            int
-	networks                        []adapter
-	local                           *invitation
-	remote                          card
-	notice                          string
-	bad                             bool
-	events                          chan event
-	cancel                          context.CancelFunc
-	digits, countdown, entry, stats string
-	testing                         bool
-	stopped                         chan struct{}
-	idleUntil                       time.Time
-	active                          int
+	module                   windows.Handle
+	h                        uintptr
+	scale                    float64
+	controls, fonts, brushes map[int]uintptr
+	page                     int
+	networks                 []adapter
+	local                    *invitation
+	remote                   card
+	notice                   string
+	bad                      bool
+	events                   chan event
+	cancel                   context.CancelFunc
+	digits, countdown, entry string
+	stats                    dashboard
+	testing                  bool
+	stopped                  chan struct{}
+	idleUntil                time.Time
+	active                   int
 }
 
-const helpText = "1. 两台电脑都要有公网 IPv6。控制端负责操作，被控端需已启用 Windows 远程桌面（TCP 3389）。家庭版只能做控制端。\n\n2. 两边打开程序，选好网卡与角色。私下交换连接码，另用语音核对 8 位数字。双方确认一致后都点连接。\n\n3. 在控制端弹出的 Windows 远程桌面中，输入被控端 Windows 账户及密码。如出现证书提示，先核对被控电脑身份。不要向他人发送密码。\n\n4. 两边须保持程序运行。结束时点「断开连接」，同时结束隧道。仅关闭远程桌面后，5 分钟内仍可再次连接。\n\n不要向公网转发 3389，不要关闭防火墙。若双方都点了连接但仍超时，请核对 IPv6 路由与 UDP 策略。本工具不提供中继。"
+const helpText = "1. 两台电脑都要有公网 IPv6。控制端负责操作，被控端需已启用 Windows 远程桌面（TCP 3389）。家庭版只能做控制端。\n\n2. 两边打开程序，选好网卡与角色。私下交换连接码，另用语音核对 8 位数字。双方确认一致后都点连接。\n\n3. 在控制端弹出的 Windows 远程桌面中，输入被控端 Windows 账户及密码。如出现证书提示，先核对被控电脑身份。不要向他人发送密码。\n\n4. 两边须保持程序运行。结束时点「断开连接」，同时结束隧道。仅关闭远程桌面后，5 分钟内仍可再次连接。\n\n诊断面板每秒刷新。「参考距离」预填 50 km，可改或清空，只在本机换算光纤时间。波动是近 10 秒往返的最大减最小值。主机输出帧率来自 Windows，静止时低帧常见。上、下行是本次连接的实时用量。点「复制诊断」可对比卡顿前后的指标。\n\n不要向公网转发 3389，不要关闭防火墙。若双方都点了连接但仍超时，请核对 IPv6 路由与 UDP 策略。本工具不提供中继。"
 
 func main() {
 	if len(os.Args) > 1 && (os.Args[1] == "--self-test" || os.Args[1] == "--diagnose") {
@@ -111,8 +115,13 @@ func (w *window) layout() {
 	cmd(input, 0xc5, 512, 0)
 	button(idBack, "返回重选", 48, 432, 130, 44)
 	button(idStart, "数字一致，连接", 451, 432, 261, 44)
-	button(idDesktop, "打开远程桌面", 427, 425, 285, 46)
-	button(idStop, "断开连接", 48, 425, 165, 46)
+	button(idDesktop, "打开远程桌面", 427, 438, 285, 46)
+	button(idStop, "断开连接", 48, 438, 155, 46)
+	button(idCopyStats, "复制诊断", 215, 438, 154, 46)
+	distance := w.control(idDistance, "EDIT", "50", 0x2081, 127, 317, 58, 22, 15)
+	cmd(distance, 0xc5, 5, 0)
+	// Hidden text control keeps the diagnostic clipboard separate from pairing.
+	w.control(idStatsText, "EDIT", "", 0x884, 0, 0, 1, 1, 13)
 }
 func (w *window) setPage(page int) {
 	w.page = page
@@ -128,7 +137,8 @@ func (w *window) setPage(page int) {
 		ids = []int{idStop}
 	case onlinePage:
 		setText(w.controls[idStop], "断开连接")
-		ids = []int{idStop}
+		ids = []int{idStop, idDistance, idCopyStats}
+		on(w.controls[idCopyStats], false)
 		if w.local.side == viewerSide {
 			ids = append(ids, idDesktop)
 		}
@@ -252,7 +262,7 @@ func (w *window) release() {
 	w.events = nil
 	w.entry = ""
 	w.digits = ""
-	w.stats = ""
+	w.stats = emptyDashboard()
 	w.countdown = ""
 	w.active = 0
 	w.idleUntil = time.Time{}
@@ -304,6 +314,9 @@ func (w *window) begin() {
 		case <-ctx.Done():
 		}
 	}}
+	if w.local.side == hostSide {
+		s.graphics = &winGraphics{}
+	}
 	w.setPage(waitingPage)
 	w.say("正在连接，请提醒另一端也点击连接。", false)
 	go func() {
@@ -341,6 +354,10 @@ func (w *window) desktop() {
 	}
 }
 func (w *window) command(id, notification int) {
+	if id == idDistance && notification == 0x300 {
+		w.redraw()
+		return
+	}
 	if id == idInput && notification == 0x300 {
 		w.validate()
 		return
@@ -386,6 +403,23 @@ func (w *window) command(id, notification int) {
 		w.begin()
 	case idDesktop:
 		w.desktop()
+	case idCopyStats:
+		if w.page != onlinePage || w.stats.elapsed <= 0 {
+			return
+		}
+		h := w.controls[idStatsText]
+		setText(h, w.stats.summary(getText(w.controls[idDistance])))
+		cmd(h, emSetSel, 0, ^uintptr(0))
+		serial := user32.NewProc("GetClipboardSequenceNumber")
+		before, _, _ := serial.Call()
+		cmd(h, wmCopy, 0, 0)
+		after, _, _ := serial.Call()
+		setText(h, "")
+		if before != after {
+			w.say("已复制诊断摘要，不含 IP 地址、连接码和账户信息。", false)
+		} else {
+			w.say("复制失败，请稍后重试。", true)
+		}
 	}
 }
 func (w *window) tick() {
@@ -444,7 +478,8 @@ func (w *window) tick() {
 			case "warn":
 				w.say(e.note, true)
 			case "stats":
-				w.stats = fmt.Sprintf("往返 %.1f ms       发送 %.2f MiB       接收 %.2f MiB", e.rtt.Seconds()*1000, float64(e.sent)/(1<<20), float64(e.received)/(1<<20))
+				w.stats = e.stats
+				on(w.controls[idCopyStats], true)
 				w.redraw()
 			case "done":
 				wasOnline := w.page == onlinePage

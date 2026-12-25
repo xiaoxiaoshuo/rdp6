@@ -23,8 +23,7 @@ const (
 
 type status struct {
 	stage, note, entry string
-	rtt                time.Duration
-	sent, received     uint64
+	stats              dashboard
 }
 
 // One source and destination for the entire session, including all probes.
@@ -86,6 +85,7 @@ func quicConfig() *quic.Config {
 		InitialPacketSize: 1200,
 		// Leave headroom for home PPPoE and IPv6 tunnels.
 		DisablePathMTUDiscovery: true,
+		EnableDatagrams:         true,
 	}
 }
 
@@ -190,9 +190,10 @@ func confirm(ctx context.Context, c *quic.Conn, host bool) error {
 }
 
 type session struct {
-	local *invitation
-	other card
-	emit  func(status)
+	local    *invitation
+	other    card
+	emit     func(status)
+	graphics graphicsSource
 	// Set only for the built-in loopback tests. Production target is fixed.
 	testTarget string
 	wrap       func(net.PacketConn) net.PacketConn
@@ -214,6 +215,16 @@ func (r session) run(ctx context.Context) error {
 	emit := r.emit
 	if emit == nil {
 		emit = func(status) {}
+	}
+	var forwarding atomic.Int32
+	forwardStatus := func(st status) {
+		switch st.stage {
+		case "active":
+			forwarding.Add(1)
+		case "idle":
+			forwarding.Add(-1)
+		}
+		emit(st)
 	}
 	emit(status{stage: "punch", note: "正在从同一 UDP 端口双向探测"})
 	c, err := i.handshake(ctx, r.other, path, transport, emit)
@@ -263,19 +274,7 @@ func (r session) run(ctx context.Context) error {
 		c.CloseWithError(0, "done")
 		wg.Wait()
 	}()
-	wg.Go(func() {
-		ticker := time.NewTicker(time.Second)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-life.Done():
-				return
-			case <-ticker.C:
-				s := c.ConnectionStats()
-				emit(status{stage: "stats", rtt: s.SmoothedRTT, sent: s.BytesSent, received: s.BytesReceived})
-			}
-		}
-	})
+	wg.Go(func() { monitor(life, c, host, &forwarding, r.graphics, emit) })
 	active := make(chan struct{}, 3)
 	for {
 		var stream *quic.Stream
@@ -308,9 +307,9 @@ func (r session) run(ctx context.Context) error {
 		wg.Go(func() {
 			defer func() { <-active }()
 			if host {
-				serveRDP(life, stream, target, emit)
+				serveRDP(life, stream, target, forwardStatus)
 			} else {
-				openRDP(life, c, tcp, emit)
+				openRDP(life, c, tcp, forwardStatus)
 			}
 		})
 	}

@@ -14,6 +14,7 @@
 /pair.png
 /wait.png
 /online.png
+/online-viewer.png
 
 # Local settings and credentials
 .env

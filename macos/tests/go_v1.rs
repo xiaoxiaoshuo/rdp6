@@ -25,17 +25,26 @@ enum Scenario {
     WrongClient,
     WrongHost,
     WindowsService,
+    Metrics,
+    Legacy,
 }
 fn check_session(scenario: Scenario) {
     let reject = matches!(scenario, Scenario::WrongClient | Scenario::WrongHost);
     let delay = scenario == Scenario::Delay;
     let service = scenario == Scenario::WindowsService;
-    let server = std::env::var_os("RDP6_GO_PEER")
-        .expect("set RDP6_GO_PEER to the path of a trusted, locally built host test");
+    let metrics = scenario == Scenario::Metrics;
+    let legacy = scenario == Scenario::Legacy;
+    let server = std::env::var_os(if legacy {
+        "RDP6_LEGACY_PEER"
+    } else {
+        "RDP6_GO_PEER"
+    })
+    .expect("set RDP6_GO_PEER to the path of a trusted, locally built host test");
     let mut peer = Peer(
         Command::new(server)
             .args(["-test.run=^TestMacInteropPeer$", "-test.timeout=48s"])
             .env("RDP6_LOCAL_INTEROP", "1")
+            .env("RDP6_INTEROP_METRICS", if metrics { "1" } else { "0" })
             .env("RDP6_CHECK_LOCAL_WINDOWS", if service { "1" } else { "0" })
             .env("RDP6_INTEROP_DELAY", if delay { "1" } else { "0" })
             .stdin(Stdio::piped())
@@ -125,6 +134,39 @@ fn check_session(scenario: Scenario) {
                 back == sending.join().unwrap(),
                 "round trip payload changed"
             );
+            if (metrics || legacy) && size == 2097152 {
+                // Keep the session open until the host had time to receive the opt-in and reply.
+                let deadline = Instant::now() + Duration::from_secs(8);
+                loop {
+                    match rx
+                        .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                        .expect("missing diagnostic update")
+                    {
+                        Event::Stats(d)
+                            if d.active && (d.remote || d.elapsed >= Duration::from_secs(5)) =>
+                        {
+                            assert!(d.received >= size as u64 && d.sent >= size as u64);
+                            assert!(d.rates.is_some() && d.control_loss != u16::MAX);
+                            if legacy {
+                                assert!(!d.remote && d.picture_loss == u16::MAX);
+                                assert_eq!(d.frames, [u16::MAX; 6]);
+                                assert_eq!(d.advice(0).0, "仅有本端统计");
+                            } else {
+                                assert!(d.remote && d.picture_loss != u16::MAX);
+                                assert_eq!(d.frames, [300, 275, 64, 0, 0, 0]);
+                                assert_eq!(d.values()[3], "27.5 FPS");
+                            }
+                            break;
+                        }
+                        Event::End(msg) => panic!("diagnostic exchange ended: {msg}"),
+                        _ => {}
+                    }
+                }
+                tcp.write_all(b"still open").unwrap();
+                let mut tail = [0u8; 10];
+                tcp.read_exact(&mut tail).unwrap();
+                assert_eq!(&tail, b"still open");
+            }
             tcp.shutdown(Shutdown::Write).expect("FIN after echo");
             let mut tail = [0u8; 1];
             assert_eq!(tcp.read(&mut tail).unwrap(), 0);
@@ -164,6 +206,20 @@ fn windows_v1_rejects_other_key() {
 #[ignore = "needs the opt-in Go loopback test fixture"]
 fn windows_v1_rejects_wrong_host() {
     check_session(Scenario::WrongHost)
+}
+
+#[test]
+#[ignore = "needs an opt-in Go v1.2 loopback test host"]
+fn windows_diagnostics_exchange() {
+    check_session(Scenario::Metrics)
+}
+
+#[test]
+#[ignore = "needs a locally built legacy Go peer without diagnostics"]
+fn windows_legacy_host_no_metrics() {
+    if std::env::var_os("RDP6_LEGACY_PEER").is_some() {
+        check_session(Scenario::Legacy)
+    }
 }
 
 #[cfg(target_os = "windows")]

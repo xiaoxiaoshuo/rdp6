@@ -1,5 +1,5 @@
 #!/bin/bash
-# Build only the Mac controller. The Windows release is distributed unchanged.
+# Build the Intel Mac controller. The Windows executable is packaged separately.
 set -euo pipefail
 cd "$(dirname "$0")"
 export MACOSX_DEPLOYMENT_TARGET=10.15

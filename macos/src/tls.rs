@@ -95,6 +95,8 @@ pub fn config(i: &Invitation, host: &Card) -> Result<ClientConfig> {
         .max_idle_timeout(Some(Duration::from_secs(25).try_into()?))
         .max_concurrent_bidi_streams(0u32.into())
         .max_concurrent_uni_streams(0u32.into())
+        .datagram_receive_buffer_size(Some(4096))
+        .datagram_send_buffer_size(4096)
         .initial_mtu(1200)
         .mtu_discovery_config(None);
     config.transport_config(Arc::new(transport));

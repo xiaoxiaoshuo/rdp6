@@ -6,13 +6,14 @@ use objc2::{
 use objc2_app_kit::{
     NSApplication, NSApplicationActivationPolicy, NSApplicationDelegate, NSBackingStoreType, NSBox,
     NSBoxType, NSButton, NSColor, NSControl, NSFont, NSMenu, NSPasteboard, NSPasteboardTypeString,
-    NSPopUpButton, NSTextField, NSWindow, NSWindowDelegate, NSWindowStyleMask,
+    NSPopUpButton, NSTextField, NSView, NSWindow, NSWindowDelegate, NSWindowStyleMask,
 };
 use objc2_foundation::{
     MainThreadMarker, NSNotification, NSObject, NSObjectProtocol, NSPoint, NSRect, NSSize,
     NSString, NSTimer,
 };
 use rdp6_mac::{
+    diagnostics::{Dashboard, reference},
     pair::{self, Adapter, Card, Invitation},
     rdp::ConnectionFile,
     tunnel::{self, Event},
@@ -34,6 +35,7 @@ const CONNECT: isize = 5;
 const DISCONNECT: isize = 6;
 const COPY_ENTRY: isize = 7;
 const OPEN: isize = 8;
+const COPY_STATS: isize = 9;
 
 fn ns(s: &str) -> Retained<NSString> {
     NSString::from_str(s)
@@ -60,6 +62,15 @@ type Text = Retained<NSTextField>;
 type Button = Retained<NSButton>;
 struct Controls {
     window: Retained<NSWindow>,
+    pair_views: Vec<Retained<NSView>>,
+    online_views: Vec<Retained<NSView>>,
+    metrics: Vec<Text>,
+    distance: Text,
+    optical: Text,
+    uptime: Text,
+    advice: Text,
+    detail: Text,
+    copy_stats: Button,
     interfaces: Retained<NSPopUpButton>,
     refresh: Button,
     mine: Text,
@@ -146,6 +157,14 @@ impl Controls {
             b
         };
 
+        // The two pages share the window, disconnect button and local RDP controls.
+        let views_since = |start| {
+            let items = view.subviews();
+            (start..items.count())
+                .map(|i| items.objectAtIndex(i))
+                .collect::<Vec<_>>()
+        };
+        let initial = view.subviews().count();
         label(
             "连接 Windows 远程桌面",
             rect(26., 20., 480., 34.),
@@ -153,7 +172,7 @@ impl Controls {
             true,
         );
         muted(
-            "RDP6   /   v1.1.0     ·     IPv6 直连",
+            "RDP6   /   v1.2.0     ·     IPv6 直连",
             rect(527., 29., 198., 20.),
         );
         muted(
@@ -203,6 +222,64 @@ impl Controls {
         digits.setTextColor(Some(&NSColor::systemBlueColor()));
         let hint = muted("数字一致后，两边都点击连接。", rect(242., 319., 311., 22.));
         let connect = button(CONNECT, "数字一致，连接", 558., 309., 166.);
+        let pair_views = views_since(initial);
+        let online_start = view.subviews().count();
+
+        label("连接诊断", rect(26., 16., 130., 34.), 23., true);
+        let uptime = muted("", rect(159., 25., 341., 20.));
+        muted(
+            "RDP6   /   v1.2.0     ·     IPv6 直连",
+            rect(527., 25., 198., 20.),
+        );
+        let mut metrics = Vec::with_capacity(12);
+        let column = |i: usize| 27. + 175. * i as f64;
+        for (i, name) in ["往返延迟", "本次最低", "近 10 秒波动", "主机输出帧率"]
+            .iter()
+            .enumerate()
+        {
+            muted(name, rect(column(i), 60., 166., 20.));
+            let value = label("—", rect(column(i), 81., 166., 31.), 21., true);
+            if i == 0 {
+                value.setTextColor(Some(&NSColor::systemBlueColor()))
+            }
+            metrics.push(value);
+        }
+        line(116.);
+        for (i, name) in [
+            "上行",
+            "下行",
+            "已发送",
+            "已接收",
+            "画面丢包",
+            "操作丢包",
+            "主机编码",
+            "高于最低",
+        ]
+        .iter()
+        .enumerate()
+        {
+            let x = column(i % 4);
+            let top = 131. + 31. * (i / 4) as f64;
+            muted(name, rect(x, top, 56., 22.));
+            metrics.push(label("—", rect(x + 56., top - 1., 116., 23.), 13., true));
+        }
+        muted("参考距离", rect(27., 200., 66., 22.));
+        let distance = field(194., 68., "可选", true);
+        distance.setFrame(rect(91., 194., 68., 25.));
+        distance.setFont(Some(&NSFont::systemFontOfSize(13.)));
+        set(&distance, "50");
+        muted("km", rect(166., 200., 36., 22.));
+        let optical = muted("", rect(206., 200., 294., 22.));
+        muted("距离可改或清空，仅供本机参考", rect(516., 200., 206., 22.));
+        line(231.);
+        let advice = label("正在采样", rect(27., 244., 686., 25.), 16., true);
+        let detail = label("", rect(27., 272., 686., 23.), 13., false);
+        let copy_stats = button(COPY_STATS, "复制诊断", 22., 309., 130.);
+        muted("仅复制统计数据和排查建议", rect(163., 319., 363., 21.));
+        let online_views = views_since(online_start);
+        for widget in &online_views {
+            widget.setHidden(true);
+        }
         let disconnect = button(DISCONNECT, "断开连接", 558., 309., 166.);
         disconnect.setHidden(true);
         line(363.);
@@ -220,6 +297,15 @@ impl Controls {
         window.center();
         Self {
             window,
+            pair_views,
+            online_views,
+            metrics,
+            distance,
+            optical,
+            uptime,
+            advice,
+            detail,
+            copy_stats,
             interfaces,
             refresh,
             mine,
@@ -246,7 +332,59 @@ impl Controls {
         }
     }
 
+    fn raw_distance(&self) -> String {
+        match self.distance.currentEditor() {
+            Some(editor) => editor.string().to_string(),
+            None => self.distance.stringValue().to_string(),
+        }
+    }
+
+    fn page(&self, online: bool) {
+        for widget in &self.pair_views {
+            widget.setHidden(online);
+        }
+        for widget in &self.online_views {
+            widget.setHidden(!online);
+        }
+        self.copy_stats.setEnabled(false);
+        if online {
+            for field in &self.metrics {
+                set(field, "—");
+            }
+            set(&self.optical, &reference(&self.raw_distance()).1);
+            set(&self.uptime, "已连接  00:00:00");
+            set(&self.advice, "正在采样");
+            self.advice.setTextColor(Some(&NSColor::systemBlueColor()));
+            set(&self.detail, "每秒更新一次。样本不足的项目显示为横线。");
+        }
+    }
+
+    fn show_data(&self, d: &Dashboard) {
+        set(&self.uptime, &format!("已连接  {}", d.elapsed_text()));
+        for (field, value) in self.metrics.iter().zip(d.values()) {
+            set(field, &value);
+        }
+        set(&self.stats, &d.graphics_text());
+        self.copy_stats.setEnabled(true);
+        self.show_advice(d);
+    }
+
+    fn show_advice(&self, d: &Dashboard) {
+        let (km, optical) = reference(&self.raw_distance());
+        let (title, detail, warn) = d.advice(km);
+        set(&self.optical, &optical);
+        set(&self.advice, title);
+        let color = if warn {
+            NSColor::systemOrangeColor()
+        } else {
+            NSColor::systemBlueColor()
+        };
+        self.advice.setTextColor(Some(&color));
+        set(&self.detail, detail);
+    }
+
     fn pairing(&self, active: bool) {
+        self.page(false);
         self.interfaces.setEnabled(active);
         self.refresh.setEnabled(active);
         self.theirs.setEnabled(active);
@@ -272,6 +410,7 @@ struct Model {
     cancel: Option<oneshot::Sender<()>>,
     entry: Option<SocketAddr>,
     file: Option<ConnectionFile>,
+    dashboard: Option<Dashboard>,
 }
 
 impl Model {
@@ -324,9 +463,10 @@ impl Model {
         self.invitation = None;
         self.cancel = None;
         self.events = None;
-        ui.pairing(true);
-        // End in-progress field editing before replacing either code.
+        self.dashboard = None;
+        // End in-progress field editing before switching pages or replacing codes.
         ui.window.makeFirstResponder(None);
+        ui.pairing(true);
         for field in [&ui.mine, &ui.theirs, &ui.ttl] {
             set(field, "");
         }
@@ -411,6 +551,7 @@ impl Model {
         }
         self.file = None;
         self.entry = None;
+        self.dashboard = None;
     }
 
     fn open(&mut self, ui: &Controls) {
@@ -481,9 +622,22 @@ impl Model {
             DISCONNECT => {
                 self.stop();
                 ui.disconnect.setEnabled(false);
+                ui.copy_stats.setEnabled(false);
                 ui.open.setEnabled(false);
                 ui.copy_entry.setEnabled(false);
                 set(&ui.status, "正在断开连接…");
+            }
+            COPY_STATS => {
+                if let Some(d) = &self.dashboard {
+                    set(
+                        &ui.status,
+                        if copy(&d.summary(&ui.raw_distance())) {
+                            "已复制统计和建议，未包含地址、连接码或账户。"
+                        } else {
+                            "无法复制诊断，请重试。"
+                        },
+                    );
+                }
             }
             COPY_ENTRY => {
                 if let Some(addr) = self.entry {
@@ -507,6 +661,11 @@ impl Model {
             self.validate(ui);
             return;
         }
+        if let Some(d) = &self.dashboard {
+            if ui.distance.currentEditor().is_some() {
+                ui.show_advice(d);
+            }
+        }
         while let Some(events) = &self.events {
             let event = match events.try_recv() {
                 Ok(event) => event,
@@ -520,13 +679,17 @@ impl Model {
                 Event::Status(msg) => set(&ui.status, &msg),
                 Event::Ready(addr) => {
                     self.entry = Some(addr);
+                    ui.page(true);
                     set(&ui.hint, "双方身份已验证。");
                     set(&ui.entry, &addr.to_string());
                     ui.copy_entry.setEnabled(true);
                     ui.open.setEnabled(true);
                     self.open(ui);
                 }
-                Event::Stats(msg) => set(&ui.stats, &msg),
+                Event::Stats(d) => {
+                    ui.show_data(&d);
+                    self.dashboard = Some(d);
+                }
                 Event::End(reason) => {
                     self.clear(ui);
                     set(&ui.status, &reason);
@@ -556,7 +719,13 @@ fn smoke_setup(ui: &Controls, model: &mut Model) {
     ui.interfaces
         .addItemWithTitle(&ns("lo0     ::1     ·     本机测试"));
     ui.interfaces.selectItemAtIndex(0);
+    ui.pairing(false);
+    ui.page(true);
+    assert!(ui.theirs.isHidden() && !ui.distance.isHidden() && !ui.disconnect.isHidden());
+    assert_eq!(ui.metrics.len(), 12);
+    assert_eq!(reference(&ui.raw_distance()).0, 50);
     ui.pairing(true);
+    assert!(ui.distance.isHidden() && !ui.theirs.isHidden());
     set(&ui.mine, &local.card.code());
     set(&ui.theirs, &host.card.code());
     let expected = local.card.digits(&host.card);

@@ -1,4 +1,5 @@
 use crate::{
+    diagnostics::{Dashboard, Monitor},
     pair::{self, Card, Invitation, PROBE},
     tls,
 };
@@ -31,7 +32,7 @@ use tokio::{
 pub enum Event {
     Status(String),
     Ready(SocketAddr),
-    Stats(String),
+    Stats(Dashboard),
     End(String),
 }
 
@@ -190,15 +191,20 @@ async fn process(conn: Connection, events: &Sender<Event>) -> Result<()> {
         .context("无法创建本机远程桌面入口")?;
     events.send(Event::Ready(listener.local_addr()?))?;
     let mut tasks = JoinSet::new();
-    let mut stats = interval(SEC);
+    let mut stats = tokio::time::interval_at(Instant::now() + SEC, SEC);
+    stats.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let mut monitor = Monitor::new(&conn);
+    let mut exchange = conn.max_datagram_size().is_some();
     let mut idle = Instant::now();
     loop {
         tokio::select! {
             _=conn.closed()=>bail!("Windows 端已断开或网络超时。请双方重新配对。"),
+            packet=conn.read_datagram(), if exchange=>match packet {
+                Ok(b)=>monitor.receive(&b),
+                Err(_)=>exchange=false,
+            },
             _=stats.tick()=>{
-                let info=conn.stats();
-                let _=events.send(Event::Stats(format!("往返 {:.1} ms     接收 {:.2} MiB     发送 {:.2} MiB",
-                    conn.rtt().as_secs_f64()*1000.,info.udp_rx.bytes as f64/1048576., info.udp_tx.bytes as f64/1048576.)));
+                let _=events.send(Event::Stats(monitor.tick(&conn,!tasks.is_empty())));
                 if tasks.is_empty() && idle.elapsed()>=300*SEC{bail!("5 分钟内没有桌面连接，隧道已自动关闭。")}
             }
             result=listener.accept()=>{

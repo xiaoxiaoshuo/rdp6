@@ -1,4 +1,4 @@
-RDP6 for macOS 1.1.0
+RDP6 for macOS 1.2.0
 Third-party notices for Intel macOS dependencies from macos/Cargo.lock.
 
 Rust standard library

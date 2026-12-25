@@ -13,6 +13,12 @@ import (
 	"time"
 )
 
+// Synthetic counters for a loopback echo session only. No OS data is queried.
+type fixtureGraphics struct{}
+
+func (fixtureGraphics) read() graphics { return graphics{300, 275, 64, 0, 0, 0} }
+func (fixtureGraphics) close()         {}
+
 // TestMacInteropPeer is an opt-in local v1 host for macos/tests/go_v1.rs.
 // It only accepts ::1 cards. A temporary echo server replaces Windows RDP.
 func TestMacInteropPeer(t *testing.T) {
@@ -57,6 +63,8 @@ func TestMacInteropPeer(t *testing.T) {
 	if runtime.GOOS == "windows" && os.Getenv("RDP6_CHECK_LOCAL_WINDOWS") == "1" {
 		// Use the exact hard-coded host target. No address is accepted from the environment.
 		s.testTarget = ""
+	} else if os.Getenv("RDP6_INTEROP_METRICS") == "1" {
+		s.graphics = fixtureGraphics{}
 	}
 	err = s.run(ctx)
 	if ctx.Err() != nil {

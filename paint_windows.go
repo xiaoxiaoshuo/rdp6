@@ -1,6 +1,10 @@
 package main
 
-import "unsafe"
+import (
+	"fmt"
+	"time"
+	"unsafe"
+)
 
 func (w *window) drawButton(d drawItem) {
 	id := int(d.ID)
@@ -16,7 +20,7 @@ func (w *window) drawButton(d drawItem) {
 		bg, fg = pale, teal
 	case idStop:
 		bg, fg = 0xFFF0EC, red
-	case idCopy, idPaste:
+	case idCopy, idPaste, idCopyStats:
 		bg, fg = pale, teal
 	}
 	if down {
@@ -63,7 +67,8 @@ func (w *window) paint(dc uintptr) {
 	w.fill(dc, w.box(0, 0, width, 78), navy)
 	slab(34, 19, 64, 40, 9, mint)
 	w.text(dc, w.box(34, 19, 64, 40), "RDP6", w.font(20, true, true), navy, 0x25)
-	label(114, 17, 290, 44, "家宽远程桌面", 23, true, paper)
+	label(114, 17, 196, 44, "家宽远程桌面", 23, true, paper)
+	label(282, 23, 90, 33, "v1.2.0", 14, false, 0xB5D3E5)
 	label(396, 24, 206, 30, "IPv6   /   QUIC   /   TLS 1.3", 14, false, 0xB5D3E5)
 	slab(24, 88, 712, 423, 14, paper)
 	noticeColor := muted
@@ -108,17 +113,67 @@ func (w *window) paint(dc uintptr) {
 		label(48, 344, 663, 34, "最长等待 2 分钟。两边都需要点击连接，期间请不要关闭程序。", 15, false, muted)
 		return
 	}
-	label(48, 110, 650, 50, role+"已直连", 26, true, teal)
-	label(48, 162, 670, 34, w.notice, 16, false, noticeColor)
-	slab(48, 213, 664, 101, 10, canvas)
+	d := w.stats
+	label(48, 98, 245, 36, role+"已直连", 22, true, teal)
+	label(224, 102, 110, 32, d.duration(), 15, false, muted)
+	endpoint := "本机桌面  127.0.0.1:3389"
 	if w.entry != "" {
-		label(66, 222, 635, 45, "本机远程桌面入口     "+w.entry, 19, true, ink)
-		label(48, 329, 665, 32, "在系统窗口中输入被控端的 Windows 账户与密码。", 16, false, ink)
-		label(48, 363, 662, 28, "关闭桌面后 5 分钟内可重连。用完请点击「断开连接」。", 15, false, muted)
-	} else {
-		label(66, 222, 635, 45, "仅转发本机远程桌面    127.0.0.1:3389", 19, true, ink)
-		label(48, 329, 665, 32, "请保持程序运行，等待对方完成 Windows 登录。", 16, false, ink)
-		label(48, 363, 665, 28, "远程登录可能锁屏。桌面断开 5 分钟后，隧道自动关闭。", 15, false, muted)
+		endpoint = "本机入口  " + w.entry
 	}
-	label(66, 263, 636, 37, w.stats, 15, false, muted)
+	w.text(dc, w.box(333, 102, 379, 32), endpoint, w.font(15, true, false), ink, 0x26)
+	label(48, 136, 664, 24, w.notice, 14, false, noticeColor)
+	slab(48, 168, 664, 75, 10, canvas)
+	headline := [4]string{"当前往返", "本次最低", "近 10 秒波动", "主机输出"}
+	values := [4]string{ms(d.rtt), ms(d.minimum), ms(d.swing), tenths(d.frames[outputFPS]) + " FPS"}
+	if d.elapsed == 0 {
+		values = [4]string{"—", "—", "—", "—"}
+	}
+	for i, v := range values {
+		x := 48 + i*166
+		if i > 0 {
+			w.fill(dc, w.box(x, 184, 1, 42), line)
+		}
+		label(x+16, 176, 148, 23, headline[i], 13, false, muted)
+		col := ink
+		if i == 0 {
+			col = teal
+		}
+		if i == 2 && d.swing >= 15*time.Millisecond {
+			col = amber
+		}
+		label(x+16, 199, 148, 34, v, 20, true, col)
+	}
+	label(48, 251, 170, 24, "上行  "+mbps(d.up), 14, false, ink)
+	label(224, 251, 170, 24, "下行  "+mbps(d.down), 14, false, ink)
+	label(400, 251, 158, 24, fmt.Sprintf("发送  %.2f MiB", float64(d.sent)/(1<<20)), 14, false, ink)
+	label(564, 251, 154, 24, fmt.Sprintf("接收  %.2f MiB", float64(d.received)/(1<<20)), 14, false, ink)
+	label(48, 277, 170, 24, "画面丢包  "+percent(d.pictureLoss), 14, false, ink)
+	label(224, 277, 170, 24, "操作丢包  "+percent(d.controlLoss), 14, false, ink)
+	label(400, 277, 158, 24, "编码  "+tenths(d.frames[encodeMS])+" ms", 14, false, ink)
+	extra := "—"
+	if d.elapsed > 0 {
+		extra = "+" + ms(d.extra())
+	}
+	label(564, 277, 154, 24, "较最低  "+extra, 14, false, ink)
+	w.fill(dc, w.box(48, 306, 664, 1), line)
+	label(48, 314, 78, 26, "参考距离", 14, false, muted)
+	slab(124, 314, 64, 28, 5, line)
+	slab(125, 315, 62, 26, 4, paper)
+	km, ref := reference(getText(w.controls[idDistance]))
+	if d.frames != noGraphics {
+		label(196, 314, 224, 26, "km   "+ref, 13, false, muted)
+		f := d.frames
+		skips := fmt.Sprintf("跳帧/秒   主机 %s   网络 %s   控制端 %s", tenths(f[skipHost]), tenths(f[skipNet]), tenths(f[skipClient]))
+		w.text(dc, w.box(423, 314, 289, 26), skips, w.font(13, false, false), muted, 0x26)
+	} else {
+		label(196, 314, 502, 26, "km      "+ref, 14, false, muted)
+	}
+	title, detail, alert := d.advice(km)
+	bg, accent := pale, teal
+	if alert {
+		bg, accent = 0xFFF5E8, amber
+	}
+	slab(48, 354, 664, 69, 9, bg)
+	label(64, 360, 632, 24, title, 15, true, accent)
+	label(64, 385, 632, 29, detail, 14, false, ink)
 }
