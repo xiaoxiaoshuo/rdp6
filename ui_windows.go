@@ -56,13 +56,14 @@ type window struct {
 	cancel                   context.CancelFunc
 	digits, countdown, entry string
 	stats                    dashboard
+	check                    probeView
 	testing                  bool
 	stopped                  chan struct{}
 	idleUntil                time.Time
 	active                   int
 }
 
-const helpText = "1. 两台电脑都要有公网 IPv6。控制端负责操作，被控端需已启用 Windows 远程桌面（TCP 3389）。家庭版只能做控制端。\n\n2. 两边打开程序，选好网卡与角色。私下交换连接码，另用语音核对 8 位数字。双方确认一致后都点连接。\n\n3. 在控制端弹出的 Windows 远程桌面中，输入被控端 Windows 账户及密码。如出现证书提示，先核对被控电脑身份。不要向他人发送密码。\n\n4. 两边须保持程序运行。结束时点「断开连接」，同时结束隧道。仅关闭远程桌面后，5 分钟内仍可再次连接。\n\n两端 v1.3.0 可自动转发原生 RDP-UDP，未成功时保留 TCP。看到「双向收发」表示观察到了 UDP 往返，实际协商由微软客户端和系统完成。复制诊断可查看 UDP 包数。\n\n诊断面板每秒刷新。两端按 IPv6 在本机离线识别地区和运营商。距离按城市或省级数据粗估，可能有误。稳定基线取近 60 秒低延迟样本中较集中的一组。波动是近 10 秒往返的最大减最小值。主机输出帧率来自 Windows，静止时低帧常见。上、下行是本次连接的实时用量。「复制诊断」包含运营商和估距，不含地区名或 IP。\n\nIP Geolocation by DB-IP（https://db-ip.com）\n地名与网段数据来自 GeoNames、ip2region 等，详见随包声明。\n\n不要向公网转发 3389，不要关闭防火墙。若双方都点了连接但仍超时，请核对 IPv6 路由与 UDP 策略。本工具不提供中继。"
+const helpText = "直连诊断版仅在连接时统计收发情况。「探测提交」表示系统接受了发送请求，不代表数据已到达。不同来源的标记不参与连接。路由来自本机查询，不是抓包。排查结果不含 IP、连接码或核对数字。\n\n1. 两台电脑都要有公网 IPv6。控制端负责操作，被控端需已启用 Windows 远程桌面（TCP 3389）。家庭版只能做控制端。\n\n2. 两边打开程序，选好网卡与角色。私下交换连接码，另用语音核对 8 位数字。双方确认一致后都点连接。\n\n3. 在控制端弹出的 Windows 远程桌面中，输入被控端 Windows 账户及密码。如出现证书提示，先核对被控电脑身份。不要向他人发送密码。\n\n4. 两边须保持程序运行。结束时点「断开连接」，同时结束隧道。仅关闭远程桌面后，5 分钟内仍可再次连接。\n\n两端 v1.3.0 可自动转发原生 RDP-UDP，未成功时保留 TCP。看到「双向收发」表示观察到了 UDP 往返，实际协商由微软客户端和系统完成。复制诊断可查看 UDP 包数。\n\n诊断面板每秒刷新。两端按 IPv6 在本机离线识别地区和运营商。距离按城市或省级数据粗估，可能有误。稳定基线取近 60 秒低延迟样本中较集中的一组。波动是近 10 秒往返的最大减最小值。主机输出帧率来自 Windows，静止时低帧常见。上、下行是本次连接的实时用量。「复制诊断」包含运营商和估距，不含地区名或 IP。\n\nIP Geolocation by DB-IP（https://db-ip.com）\n地名与网段数据来自 GeoNames、ip2region 等，详见随包声明。\n\n不要向公网转发 3389，不要关闭防火墙。若双方都点了连接但仍超时，请核对 IPv6 路由与 UDP 策略。本工具不提供中继。"
 
 func main() {
 	if len(os.Args) > 1 && (os.Args[1] == "--self-test" || os.Args[1] == "--diagnose") {
@@ -134,8 +135,11 @@ func (w *window) setPage(page int) {
 		ids = []int{idCopy, idOwn, idPaste, idInput, idStart, idBack}
 	case waitingPage:
 		setText(w.controls[idStop], "取消连接")
-		ids = []int{idStop}
+		ids = []int{idStop, idCopyStats}
+		setText(w.controls[idCopyStats], "复制排查结果")
+		on(w.controls[idCopyStats], true)
 	case onlinePage:
+		setText(w.controls[idCopyStats], "复制诊断")
 		setText(w.controls[idStop], "断开连接")
 		ids = []int{idStop, idCopyStats}
 		on(w.controls[idCopyStats], false)
@@ -263,6 +267,7 @@ func (w *window) release() {
 	w.entry = ""
 	w.digits = ""
 	w.stats = emptyDashboard()
+	w.check = probeView{}
 	w.countdown = ""
 	w.active = 0
 	w.idleUntil = time.Time{}
@@ -400,11 +405,21 @@ func (w *window) command(id, notification int) {
 	case idDesktop:
 		w.desktop()
 	case idCopyStats:
-		if w.page != onlinePage || w.stats.elapsed <= 0 {
+		var report string
+		switch {
+		case w.page == waitingPage:
+			role := "控制端"
+			if w.local != nil && w.local.side == hostSide {
+				role = "被控端"
+			}
+			report = role + "  " + w.check.summary()
+		case w.page == onlinePage && w.stats.elapsed > 0:
+			report = w.stats.summary()
+		default:
 			return
 		}
 		h := w.controls[idStatsText]
-		setText(h, w.stats.summary())
+		setText(h, report)
 		cmd(h, emSetSel, 0, ^uintptr(0))
 		serial := user32.NewProc("GetClipboardSequenceNumber")
 		before, _, _ := serial.Call()
@@ -456,6 +471,7 @@ func (w *window) tick() {
 					msg(w.h, e.err.Error(), 0x30)
 				}
 			case "punch":
+				w.check = e.check
 				w.say(e.note, false)
 			case "ready":
 				w.entry = e.entry

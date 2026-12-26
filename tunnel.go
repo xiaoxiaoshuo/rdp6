@@ -24,6 +24,7 @@ const (
 type status struct {
 	stage, note, entry string
 	stats              dashboard
+	check              probeView
 }
 
 // One source and destination for the entire session, including all probes.
@@ -31,8 +32,9 @@ type status struct {
 // otherwise bypass ReadFrom's source filter.
 type fixedPath struct {
 	net.PacketConn
-	to   netip.AddrPort
-	seen atomic.Bool
+	to      netip.AddrPort
+	counts  probeCounters
+	tracing atomic.Bool
 }
 
 func (p *fixedPath) ReadFrom(b []byte) (int, net.Addr, error) {
@@ -46,11 +48,17 @@ func (p *fixedPath) ReadFrom(b []byte) (int, net.Addr, error) {
 		}
 		u, ok := addr.(*net.UDPAddr)
 		if !ok || u.AddrPort() != p.to {
+			if ok && p.tracing.Load() && string(b[:n]) == probe {
+				p.counts.mismatch(u.AddrPort(), p.to)
+			}
 			continue
 		}
 		if string(b[:n]) == probe {
-			p.seen.Store(true)
+			p.counts.matched.Add(1)
 			continue
+		}
+		if p.tracing.Load() {
+			p.counts.other.Add(1)
 		}
 		return n, addr, nil
 	}
@@ -62,6 +70,14 @@ func (p *fixedPath) WriteTo(b []byte, a net.Addr) (int, error) {
 		return 0, errors.New("拒绝非配对端点")
 	}
 	return p.PacketConn.WriteTo(b, a)
+}
+func (p *fixedPath) writeProbe(addr *net.UDPAddr) error {
+	n, err := p.WriteTo([]byte(probe), addr)
+	if err == nil && n != len(probe) {
+		err = io.ErrShortWrite
+	}
+	p.counts.sentProbe(err)
+	return err
 }
 func (p *fixedPath) SetReadBuffer(n int) error {
 	if c, ok := p.PacketConn.(interface{ SetReadBuffer(int) error }); ok {
@@ -94,8 +110,8 @@ func (i *invitation) handshake(ctx context.Context, peer card, path *fixedPath, 
 	dialing, cancel := context.WithDeadline(ctx, time.Unix(deadline, 0))
 	defer cancel()
 	addr := net.UDPAddrFromAddrPort(peer.udp)
-	if _, err := path.WriteTo([]byte(probe), addr); err != nil {
-		return nil, fmt.Errorf("无法发出 IPv6 数据，请检查网卡和路由。%w", err)
+	if err := path.writeProbe(addr); err != nil {
+		return nil, err
 	}
 	// Both sides actively create outbound state in their respective firewalls.
 	done := make(chan struct{})
@@ -105,21 +121,19 @@ func (i *invitation) handshake(ctx context.Context, peer card, path *fixedPath, 
 		ticker := time.NewTicker(400 * time.Millisecond)
 		defer ticker.Stop()
 		start := time.Now()
+		route := inspectPath(i.socket, peer.udp.Addr())
 		for count := 0; ; count++ {
 			select {
 			case <-dialing.Done():
 				return
 			case <-ticker.C:
-				_, _ = path.WriteTo([]byte(probe), addr)
+				_ = path.writeProbe(addr)
 				if count%3 == 0 {
-					elapsed := int(time.Since(start).Seconds())
-					msg := fmt.Sprintf("等待对端也点击连接 · %d 秒", elapsed)
-					if path.seen.Load() {
-						msg = "收到对端 UDP 探测包，正在验证双方身份"
-					} else if elapsed >= 20 {
-						msg = fmt.Sprintf("尚未收到对端探测包 · %d 秒，请检查双方网卡和 IPv6 防火墙", elapsed)
+					if count > 0 && count%15 == 0 {
+						route = inspectPath(i.socket, peer.udp.Addr())
 					}
-					emit(status{stage: "punch", note: msg})
+					v := path.counts.snapshot(route, int(time.Since(start).Seconds()))
+					emit(status{stage: "punch", note: v.hint(), check: v})
 				}
 			}
 		}
@@ -189,6 +203,14 @@ func confirm(ctx context.Context, c *quic.Conn, host bool) error {
 	return err
 }
 
+type linkError struct {
+	text  string
+	cause error
+}
+
+func (e *linkError) Error() string { return e.text }
+func (e *linkError) Unwrap() error { return e.cause }
+
 type session struct {
 	local    *invitation
 	other    card
@@ -226,16 +248,25 @@ func (r session) run(ctx context.Context) error {
 		}
 		emit(st)
 	}
-	emit(status{stage: "punch", note: "正在从同一 UDP 端口双向探测"})
+	started := time.Now()
+	path.tracing.Store(true)
+	first := path.counts.snapshot(inspectPath(i.socket, r.other.udp.Addr()), 0)
+	emit(status{stage: "punch", note: first.hint(), check: first})
 	c, err := i.handshake(ctx, r.other, path, transport, emit)
+	path.tracing.Store(false)
 	if err != nil {
-		if errors.Is(err, context.DeadlineExceeded) {
-			if path.seen.Load() {
-				return errors.New("对端探测包已到达，但 QUIC 未接通。请检查两端时间、网络 MTU 和 UDP 限制")
-			}
-			return errors.New("未收到对端探测包。请确认两边都已连接，检查路由器和防火墙是否允许双向 IPv6 UDP")
+		if errors.Is(err, context.Canceled) {
+			return err
 		}
-		return err
+		v := path.counts.snapshot(inspectPath(i.socket, r.other.udp.Addr()), int(time.Since(started).Seconds()))
+		head := "未能完成 QUIC 验证。请核对双方连接码与系统时间。"
+		switch {
+		case v.sent == 0 && v.failed > 0:
+			head = "本机未能发出 IPv6 探测包。"
+		case errors.Is(err, context.DeadlineExceeded):
+			head = "等待超时，尚未建立直连。"
+		}
+		return &linkError{text: head + "\r\n\r\n" + v.summary(), cause: err}
 	}
 	defer c.CloseWithError(0, "session closed")
 	life, cancel := context.WithCancel(c.Context())

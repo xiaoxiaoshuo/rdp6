@@ -108,7 +108,12 @@ func TestWindow(t *testing.T) {
 	if w.page != waitingPage {
 		t.Fatal("connection did not start")
 	}
-	renderExample(t, w, "wait", []int{idHelp, idStop})
+	if os.Getenv("RDP6_PREVIEW") == "1" {
+		w.digits = "1234 5678"
+		w.check = probeView{sent: 53, elapsed: 21, route: pathInfo{system: 3, bound: 17, via: 17}}
+		w.notice = w.check.hint()
+	}
+	renderExample(t, w, "wait", []int{idHelp, idStop, idCopyStats})
 	w.command(idStop, 0)
 	if w.local != nil || w.page != homePage || getText(w.controls[idOwn]) != "" {
 		t.Error("reset")

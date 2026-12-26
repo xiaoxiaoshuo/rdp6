@@ -68,7 +68,7 @@ func (w *window) paint(dc uintptr) {
 	slab(34, 19, 64, 40, 9, mint)
 	w.text(dc, w.box(34, 19, 64, 40), "RDP6", w.font(20, true, true), navy, 0x25)
 	label(114, 17, 196, 44, "家宽远程桌面", 23, true, paper)
-	label(282, 23, 112, 33, "v1.3.0 测试版", 14, false, 0xB5D3E5)
+	label(282, 23, 112, 33, "v1.3.0 诊断版", 14, false, 0xB5D3E5)
 	label(396, 24, 206, 30, "IPv6   /   QUIC   /   TLS 1.3", 14, false, 0xB5D3E5)
 	slab(24, 88, 712, 423, 14, paper)
 	noticeColor := muted
@@ -106,11 +106,17 @@ func (w *window) paint(dc uintptr) {
 		return
 	}
 	if w.page == waitingPage {
-		label(48, 129, 666, 46, "正在建立 IPv6 直连", 26, true, ink)
-		label(48, 185, 665, 37, role+"   /   核对数字    "+w.digits, 17, true, teal)
-		slab(48, 246, 664, 76, 9, canvas)
-		label(62, 259, 634, 50, w.notice, 16, false, ink)
-		label(48, 344, 663, 34, "最长等待 2 分钟。两边都需要点击连接，期间请不要关闭程序。", 15, false, muted)
+		v := w.check
+		label(48, 102, 480, 44, "正在建立 IPv6 直连", 25, true, ink)
+		w.text(dc, w.box(514, 106, 198, 36), fmt.Sprintf("%d 秒  /  最长 120 秒", v.elapsed), w.font(15, false, false), muted, 0x26)
+		label(48, 151, 665, 32, role+"   /   核对数字    "+w.digits, 17, true, teal)
+		slab(48, 195, 664, 119, 9, canvas)
+		label(64, 203, 632, 30, v.primary(), 16, true, ink)
+		label(64, 239, 632, 26, v.secondary(), 15, false, muted)
+		label(64, 273, 632, 28, v.route.line(), 14, false, muted)
+		label(48, 327, 664, 33, w.notice, 15, true, noticeColor)
+		label(48, 366, 664, 26, "提交成功只表示系统接受了发送请求。路由查询不代表数据实际经过的网卡。", 14, false, muted)
+		label(48, 394, 664, 24, "排查结果仅含角色、计数和本机网卡编号，可复制给对方核对。", 14, false, muted)
 		return
 	}
 	d := w.stats

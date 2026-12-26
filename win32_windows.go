@@ -109,7 +109,7 @@ func ptr(s string) *uint16 {
 }
 func rgb(col int) uintptr { return uintptr((col&255)<<16 | (col & 0xff00) | (col>>16)&255) }
 func msg(h uintptr, s string, kind uintptr) uintptr {
-	ret, _, _ := msgBox.Call(h, uintptr(unsafe.Pointer(ptr(s))), uintptr(unsafe.Pointer(ptr("RDP6 · 家宽远程桌面"))), kind)
+	ret, _, _ := msgBox.Call(h, uintptr(unsafe.Pointer(ptr(s))), uintptr(unsafe.Pointer(ptr("RDP6 · 直连诊断版"))), kind)
 	return ret
 }
 func cmd(h, what, w, l uintptr) uintptr {
@@ -229,7 +229,7 @@ func (w *window) create() error {
 	user32.NewProc("AdjustWindowRectEx").Call(uintptr(unsafe.Pointer(&bounds)), mainStyle, 0, 0)
 	dx, dy := bounds.R-bounds.L, bounds.B-bounds.T
 	x, y := work.L+(work.R-work.L-dx)/2, work.T+(work.B-work.T-dy)/2
-	h, _, err := createWindow.Call(0, uintptr(unsafe.Pointer(class)), uintptr(unsafe.Pointer(ptr("RDP6 · 家宽远程桌面"))), mainStyle, uintptr(x), uintptr(y), uintptr(dx), uintptr(dy), 0, 0, uintptr(w.module), 0)
+	h, _, err := createWindow.Call(0, uintptr(unsafe.Pointer(class)), uintptr(unsafe.Pointer(ptr("RDP6 · 直连诊断版"))), mainStyle, uintptr(x), uintptr(y), uintptr(dx), uintptr(dy), 0, 0, uintptr(w.module), 0)
 	if h == 0 {
 		return err
 	}

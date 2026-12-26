@@ -1,8 +1,30 @@
-# RDP6 家宽远程桌面 · v1.3.0 测试版
+# RDP6 家宽远程桌面 · v1.3.0 直连诊断版
+
+[下载 Windows x64 诊断版](https://github.com/xiaoxiaoshuo/rdp6/releases/download/v1.3.0-diag.1/RDP6-Windows-x64-diag.zip) · [预发布说明](https://github.com/xiaoxiaoshuo/rdp6/releases/tag/v1.3.0-diag.1) · [SHA-256 校验值](https://github.com/xiaoxiaoshuo/rdp6/releases/download/v1.3.0-diag.1/SHA256SUMS.txt)
+
+如果双方都点击了连接，界面却一直显示「尚未收到对端探测包」，可在一台或两台 Windows 10 / 11 x64 电脑上使用此版本。原有配对和身份验证流程不变。连接成功后可以正常使用远程桌面。Mac 应用沿用原版。
+
+1. 解压后运行 `RDP6.exe`，每台电脑只用一个配对窗口。选择正在使用的网卡和不同角色，私下交换本轮生成的连接码。
+2. 通过电话核对 8 位数字，两边都点击连接，被控端还要确认允许。
+3. 双方确认后等约 20 秒。如果仍在等待，点击**复制排查结果**。两边都用诊断版时，可直接比较两个方向的计数。超时弹窗也会显示摘要。
+
+![诊断版等待页面示例，核对数字和计数均为模拟数据](docs/windows-connection-check.png)
+
+| 观察到的情况 | 如何解读 |
+| --- | --- |
+| 发送失败大于 0 | Windows 返回了发送错误。记录错误码，确认所选网卡及 IPv6 地址仍然可用。 |
+| 探测提交增加，所有接收计数均为 0 | 本机系统接受了发送请求。仅凭本端计数无法判断数据在哪里丢失，需核对另一端同一时段的结果。 |
+| 同地址异端口或不同地址大于 0 | 收到了来源不符的探测标记。程序会丢弃这些包，无法确认发送者。 |
+| 匹配探测大于 0 | 收到了来源地址、端口与标记都匹配的包。仍需完成 QUIC 双向验证。 |
+| 系统默认选择与套接字绑定不同 | 比较所选网卡到目标的路由查询结果。仅凭编号差异无法断定包经过了代理。 |
+
+复制的排查摘要不含 IP、连接码、核对数字或账号。请勿分享配对页截图。诊断版不会写入连接日志，也不会修改代理、防火墙或路由。详细操作见[诊断说明](docs/windows-connection-check.txt)。
+
+## v1.3.0 原版与使用方法
 
 用 Mac 或 Windows 电脑连接另一条家庭宽带上的 Windows 桌面。两边各有一人操作，通过一次性配对码建立 IPv6 UDP 直连，无需协调服务器或中继。
 
-**本页下载的是测试版。** 想继续用稳定版，可以下载 [v1.2.1](https://github.com/xiaoxiaoshuo/rdp6/releases/tag/v1.2.1)。使用原生 RDP-UDP 转发时，请两端都升级到 v1.3.0。原来的配对流程不变。
+**下表提供原版 v1.3.0 测试包。** 想继续用稳定版，可以下载 [v1.2.1](https://github.com/xiaoxiaoshuo/rdp6/releases/tag/v1.2.1)。使用原生 RDP-UDP 转发时，请两端都升级到 v1.3.0。原来的配对流程不变。
 
 | 电脑 | 测试版下载 | 用途 |
 | --- | --- | --- |
@@ -112,7 +134,9 @@ Windows 控制端和 Intel Mac 控制端都能转发微软远程桌面发出的�
 
 ## 下载后校验
 
-在「终端」进入下载目录，运行 `shasum -a 256 RDP6-macOS-10.15-Intel.zip`。在 Windows 的 PowerShell 中运行 `Get-FileHash .\RDP6-Windows-x64.zip -Algorithm SHA256`。核对发布页 `SHA256SUMS.txt` 中对应文件的一整行散列值，结果不符请勿打开。
+诊断版可在下载目录打开 PowerShell，运行 `Get-FileHash .\RDP6-Windows-x64-diag.zip -Algorithm SHA256`，与诊断版发布页的 SHA-256 值对照。
+
+校验原版时，在「终端」进入下载目录，运行 `shasum -a 256 RDP6-macOS-10.15-Intel.zip`。在 Windows 的 PowerShell 中运行 `Get-FileHash .\RDP6-Windows-x64.zip -Algorithm SHA256`。核对发布页 `SHA256SUMS.txt` 中对应文件的一整行散列值，结果不符请勿打开。
 
 ## 传输路径
 
@@ -176,7 +200,7 @@ cargo test --locked --release --manifest-path macos/Cargo.toml --target x86_64-a
 要在 Windows 上检查 Mac 端的网络代码，可安装 Rust 后执行以下命令。测试使用 Go 被控端和回显服务，测试中的真实本机 RDP 协商需要另外设置 `RDP6_CHECK_LOCAL_WINDOWS=1` 并移除 `--skip windows_v1_local_rdp`，只访问本机已有的服务。
 
     $env:RDP6_GO_PEER = Join-Path $env:TEMP ("rdp6-peer-" + [guid]::NewGuid() + ".exe")
-    go test -c -o "$env:RDP6_GO_PEER" pair.go tunnel.go diagnostics.go baseline.go route.go udp.go network_windows.go mac_interop_test.go
+    go test -c -o "$env:RDP6_GO_PEER" pair.go tunnel.go diagnostics.go baseline.go route.go udp.go network_windows.go pathinfo_windows.go mac_interop_test.go
     cargo test --locked --release --manifest-path macos/Cargo.toml --lib
     cargo test --locked --release --manifest-path macos/Cargo.toml --test go_v1 -- --ignored --nocapture --test-threads=1 --skip windows_v1_local_rdp
     Remove-Item -LiteralPath $env:RDP6_GO_PEER
@@ -197,6 +221,7 @@ cargo test --locked --release --manifest-path macos/Cargo.toml --target x86_64-a
 - pair.go 生成临时凭据、解析连接码、计算核对数字，对 TLS 1.3 双方的公钥进行固定验证。连接码不含私钥。CRC 仅用于发现复制错误，不能证明发送者身份。
 - udp.go 和 macos/src/udp.rs 负责仅限回环的原生 UDP 转发、报文分片和重组、映射回收与状态统计。
 - tunnel.go 只接收指定 IPv6 端点，使用同一个 UDP 套接字进行双向探测和 QUIC 通信。每条桌面 TCP 连接对应一条双向可靠流。默认不支持任意转发目标。
+- pathinfo_windows.go 统计连接期间的探测包和发送错误，从本机查询网卡与路由，生成可复制的排查摘要。
 - network_windows.go 用 Windows IP Helper 读取候选地址，绑定指定网卡，读取 Windows 远程桌面配置并调用系统 mstsc。
 - ui_windows.go、paint_windows.go、win32_windows.go 包含 GUI、确认流程和空闲通道清理逻辑。
 - selfcheck.go 在回环建立双端，向临时回显服务发送随机字节并校验返回结果。
