@@ -62,7 +62,7 @@ type window struct {
 	active                   int
 }
 
-const helpText = "1. 两台电脑都要有公网 IPv6。控制端负责操作，被控端需已启用 Windows 远程桌面（TCP 3389）。家庭版只能做控制端。\n\n2. 两边打开程序，选好网卡与角色。私下交换连接码，另用语音核对 8 位数字。双方确认一致后都点连接。\n\n3. 在控制端弹出的 Windows 远程桌面中，输入被控端 Windows 账户及密码。如出现证书提示，先核对被控电脑身份。不要向他人发送密码。\n\n4. 两边须保持程序运行。结束时点「断开连接」，同时结束隧道。仅关闭远程桌面后，5 分钟内仍可再次连接。\n\n诊断面板每秒刷新。两端按 IPv6 在本机离线识别地区和运营商。距离按城市或省级数据粗估，可能有误。稳定基线取近 60 秒低延迟样本中较集中的一组。波动是近 10 秒往返的最大减最小值。主机输出帧率来自 Windows，静止时低帧常见。上、下行是本次连接的实时用量。「复制诊断」包含运营商和估距，不含地区名或 IP。\n\nIP Geolocation by DB-IP（https://db-ip.com）\n地名与网段数据来自 GeoNames、ip2region 等，详见随包声明。\n\n不要向公网转发 3389，不要关闭防火墙。若双方都点了连接但仍超时，请核对 IPv6 路由与 UDP 策略。本工具不提供中继。"
+const helpText = "1. 两台电脑都要有公网 IPv6。控制端负责操作，被控端需已启用 Windows 远程桌面（TCP 3389）。家庭版只能做控制端。\n\n2. 两边打开程序，选好网卡与角色。私下交换连接码，另用语音核对 8 位数字。双方确认一致后都点连接。\n\n3. 在控制端弹出的 Windows 远程桌面中，输入被控端 Windows 账户及密码。如出现证书提示，先核对被控电脑身份。不要向他人发送密码。\n\n4. 两边须保持程序运行。结束时点「断开连接」，同时结束隧道。仅关闭远程桌面后，5 分钟内仍可再次连接。\n\n两端 v1.3.0 可自动转发原生 RDP-UDP，未成功时保留 TCP。看到「双向收发」表示观察到了 UDP 往返，实际协商由微软客户端和系统完成。复制诊断可查看 UDP 包数。\n\n诊断面板每秒刷新。两端按 IPv6 在本机离线识别地区和运营商。距离按城市或省级数据粗估，可能有误。稳定基线取近 60 秒低延迟样本中较集中的一组。波动是近 10 秒往返的最大减最小值。主机输出帧率来自 Windows，静止时低帧常见。上、下行是本次连接的实时用量。「复制诊断」包含运营商和估距，不含地区名或 IP。\n\nIP Geolocation by DB-IP（https://db-ip.com）\n地名与网段数据来自 GeoNames、ip2region 等，详见随包声明。\n\n不要向公网转发 3389，不要关闭防火墙。若双方都点了连接但仍超时，请核对 IPv6 路由与 UDP 策略。本工具不提供中继。"
 
 func main() {
 	if len(os.Args) > 1 && (os.Args[1] == "--self-test" || os.Args[1] == "--diagnose") {
@@ -89,6 +89,9 @@ func main() {
 			os.Exit(1)
 		}
 		fmt.Println("PASS IPv6 loopback, mutually pinned TLS 1.3, QUIC, bidirectional 2 MiB, cleanup")
+		if os.Getenv("RDP6_TCP_ONLY") != "1" {
+			fmt.Println("PASS loopback UDP relay, 1132 and 1232 bytes")
+		}
 		return
 	}
 	if err := runWindow(); err != nil {
@@ -443,9 +446,13 @@ func (w *window) tick() {
 			switch e.stage {
 			case "test":
 				w.release()
-				w.say("本机自检通过，双向传输各 2 MiB。跨宽带仍需实际连接验证。", false)
+				if os.Getenv("RDP6_TCP_ONLY") == "1" {
+					w.say("本机 TCP 自检通过。已关闭 RDP-UDP。", false)
+				} else {
+					w.say("本机 TCP 和 UDP 转发自检通过。跨宽带仍需实际连接验证。", false)
+				}
 				if e.err != nil {
-					w.say("自检失败，请检查本机 IPv6。", true)
+					w.say("本机自检未通过，请查看具体提示。", true)
 					msg(w.h, e.err.Error(), 0x30)
 				}
 			case "punch":
@@ -455,7 +462,7 @@ func (w *window) tick() {
 				w.stats = e.stats
 				w.idleUntil = time.Now().Add(5 * time.Minute)
 				w.setPage(onlinePage)
-				w.say("等待 Windows 远程桌面，5 分钟内未连接将自动结束。", false)
+				w.say("等待远程桌面连接，5 分钟后自动结束。", false)
 				if e.entry != "" {
 					w.desktop()
 				}

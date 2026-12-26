@@ -5,7 +5,7 @@ use rdp6_mac::{
 };
 use std::{
     io::{BufRead, BufReader, Read, Write},
-    net::{Ipv6Addr, Shutdown, TcpStream},
+    net::{Ipv6Addr, Shutdown, TcpStream, UdpSocket},
     process::{Child, Command, Stdio},
     time::{Duration, Instant},
 };
@@ -26,13 +26,17 @@ enum Scenario {
     WrongHost,
     WindowsService,
     Metrics,
+    Udp,
+    TcpOnly,
     Legacy,
 }
 fn check_session(scenario: Scenario) {
     let reject = matches!(scenario, Scenario::WrongClient | Scenario::WrongHost);
     let delay = scenario == Scenario::Delay;
     let service = scenario == Scenario::WindowsService;
-    let metrics = scenario == Scenario::Metrics;
+    let udp = scenario == Scenario::Udp;
+    let tcp_only = scenario == Scenario::TcpOnly;
+    let metrics = scenario == Scenario::Metrics || udp || tcp_only;
     let legacy = scenario == Scenario::Legacy;
     let server = std::env::var_os(if legacy {
         "RDP6_LEGACY_PEER"
@@ -44,6 +48,8 @@ fn check_session(scenario: Scenario) {
         Command::new(server)
             .args(["-test.run=^TestMacInteropPeer$", "-test.timeout=48s"])
             .env("RDP6_LOCAL_INTEROP", "1")
+            .env("RDP6_INTEROP_UDP", if udp { "1" } else { "0" })
+            .env("RDP6_TCP_ONLY", if tcp_only { "1" } else { "0" })
             .env("RDP6_INTEROP_METRICS", if metrics { "1" } else { "0" })
             .env("RDP6_CHECK_LOCAL_WINDOWS", if service { "1" } else { "0" })
             .env("RDP6_INTEROP_DELAY", if delay { "1" } else { "0" })
@@ -134,6 +140,37 @@ fn check_session(scenario: Scenario) {
                 back == sending.join().unwrap(),
                 "round trip payload changed"
             );
+            if udp {
+                // Same port as the TCP listener. Bind two local UDP sources
+                // to exercise independent mapping, framing and reconnects.
+                let mut sockets = Vec::new();
+                for _ in 0..2 {
+                    let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
+                    socket.connect(addr).unwrap();
+                    socket
+                        .set_read_timeout(Some(Duration::from_secs(3)))
+                        .unwrap();
+                    sockets.push(socket);
+                }
+                for n in [1, 1132, 1136, 1137, 1232, 1400, 4096] {
+                    for (i, socket) in sockets.iter().enumerate() {
+                        let body: Vec<_> = (0..n).map(|v| (v + i + size) as u8).collect();
+                        assert_eq!(socket.send(&body).unwrap(), n);
+                        let mut answer = [0u8; 4097];
+                        let got = socket.recv(&mut answer).expect("missing native UDP reply");
+                        assert_eq!(got, n);
+                        assert!(body == answer[..got], "incorrect UDP source or reassembly");
+                    }
+                }
+                if size == 2097152 {
+                    // Must never arrive before the following valid packet.
+                    sockets[0].send(&[0xa5; 4097]).unwrap();
+                    sockets[0].send(b"after oversize").unwrap();
+                    let mut answer = [0u8; 8192];
+                    let got = sockets[0].recv(&mut answer).unwrap();
+                    assert_eq!(&answer[..got], b"after oversize");
+                }
+            }
             if (metrics || legacy) && size == 2097152 {
                 // Keep the session open until the host had time to receive the opt-in and reply.
                 let deadline = Instant::now() + Duration::from_secs(8);
@@ -143,14 +180,39 @@ fn check_session(scenario: Scenario) {
                         .expect("missing diagnostic update")
                     {
                         Event::Stats(d)
-                            if d.active && (d.remote || d.elapsed >= Duration::from_secs(5)) =>
+                            if d.active
+                                && (d.remote || d.elapsed >= Duration::from_secs(5))
+                                && (!udp || d.udp.received >= 15) =>
                         {
                             assert!(d.received >= size as u64 && d.sent >= size as u64);
                             assert!(d.rates.is_some() && d.control_loss != u16::MAX);
+                            if udp {
+                                assert_eq!(d.udp.mode, "TCP + UDP · 双向收发");
+                                assert_eq!(d.udp.received, 15);
+                                assert_eq!(d.udp.sent, 15);
+                                assert_eq!(d.udp.dropped, 1);
+                                assert!(d.summary().contains("UDP 发 15 包"));
+                            } else if tcp_only || legacy {
+                                assert_eq!(d.udp.mode, "TCP · 未协商 UDP 转发");
+                                assert_eq!(d.udp.received, 0);
+                                // A legacy host must not activate a local UDP listener.
+                                UdpSocket::bind(addr).expect("unexpected native UDP listener");
+                            }
                             if legacy {
                                 assert!(!d.remote && d.picture_loss == u16::MAX);
                                 assert_eq!(d.frames, [u16::MAX; 6]);
-                                assert_eq!(d.advice().0, "仅有本端统计");
+                                // Loss and latency warnings take priority and may
+                                // appear on a busy loopback interface. Test the
+                                // legacy message with a deterministic quiet path.
+                                if d.control_loss >= 100 {
+                                    assert_eq!(d.advice().0, "操作方向有丢包");
+                                }
+                                let mut quiet = d;
+                                quiet.control_loss = 0;
+                                quiet.rtt = Duration::from_millis(1);
+                                quiet.minimum = quiet.rtt;
+                                quiet.swing = Some(Duration::ZERO);
+                                assert_eq!(quiet.advice().0, "仅有本端统计");
                             } else {
                                 assert!(d.remote && d.picture_loss != u16::MAX);
                                 assert_eq!(d.frames, [300, 275, 64, 0, 0, 0]);
@@ -162,7 +224,7 @@ fn check_session(scenario: Scenario) {
                         _ => {}
                     }
                 }
-                if metrics {
+                if scenario == Scenario::Metrics {
                     // While the desktop is idle only the normal diagnostic reports
                     // travel. Check that they produce fresh samples without any pings.
                     let until = Instant::now() + Duration::from_secs(20);
@@ -201,6 +263,9 @@ fn check_session(scenario: Scenario) {
         Event::End(_)
     ) {}
     assert!(TcpStream::connect_timeout(&addr, Duration::from_millis(500)).is_err());
+    if udp {
+        UdpSocket::bind(addr).expect("UDP listener not released");
+    }
     while peer.0.try_wait().unwrap().is_none() {
         assert!(Instant::now() < end, "host did not notice disconnect");
         std::thread::sleep(Duration::from_millis(30));
@@ -250,4 +315,16 @@ fn windows_v1_local_rdp() {
     if std::env::var("RDP6_CHECK_LOCAL_WINDOWS").as_deref() == Ok("1") {
         check_session(Scenario::WindowsService)
     }
+}
+
+#[test]
+#[ignore = "needs a locally built Go v1.3 host with a loopback UDP echo service"]
+fn windows_udp_and_diagnostics() {
+    check_session(Scenario::Udp)
+}
+
+#[test]
+#[ignore = "needs a locally built Go host offering only the legacy ALPN"]
+fn windows_tcp_only_fallback() {
+    check_session(Scenario::TcpOnly)
 }

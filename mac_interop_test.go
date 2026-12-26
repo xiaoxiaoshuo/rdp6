@@ -66,6 +66,29 @@ func TestMacInteropPeer(t *testing.T) {
 	} else if os.Getenv("RDP6_INTEROP_METRICS") == "1" {
 		s.graphics = fixtureGraphics{}
 	}
+	if s.testTarget != "" && os.Getenv("RDP6_INTEROP_UDP") == "1" {
+		target, err := net.ResolveUDPAddr("udp4", s.testTarget)
+		if err != nil {
+			t.Fatal(err)
+		}
+		udp, err := net.ListenUDP("udp4", target)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer udp.Close()
+		go func() {
+			b := make([]byte, 8192)
+			for {
+				n, addr, err := udp.ReadFromUDP(b)
+				if err != nil {
+					return
+				}
+				if addr.IP.IsLoopback() {
+					_, _ = udp.WriteToUDP(b[:n], addr)
+				}
+			}
+		}()
+	}
 	err = s.run(ctx)
 	if ctx.Err() != nil {
 		t.Fatal("peer timeout")

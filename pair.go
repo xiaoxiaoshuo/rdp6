@@ -156,7 +156,7 @@ func checkDigits(a, b card) string {
 func (i *invitation) tlsFor(peer card) *tls.Config {
 	t := &tls.Config{
 		Certificates: []tls.Certificate{i.cert}, MinVersion: tls.VersionTLS13,
-		NextProtos: []string{service}, SessionTicketsDisabled: true,
+		NextProtos: protocols(), SessionTicketsDisabled: true,
 		VerifyConnection: func(cs tls.ConnectionState) error {
 			if len(cs.PeerCertificates) != 1 {
 				return errors.New("对端未提供唯一的身份凭据")

@@ -52,7 +52,7 @@ def bundle(archive):
             require(not stat.S_ISLNK(info.external_attr >> 16), "Unexpected symbolic link")
         plist = plistlib.loads(package.read(prefix + "Info.plist"))
         for k, v in {"LSMinimumSystemVersion": "10.15", "CFBundlePackageType": "APPL",
-                     "CFBundleShortVersionString": "1.2.1", "CFBundleVersion": "121", "CFBundleExecutable": "RDP6",
+                     "CFBundleShortVersionString": "1.3.0", "CFBundleVersion": "130", "CFBundleExecutable": "RDP6",
                      "CFBundleIdentifier": "io.github.xiaoxiaoshuo.rdp6"}.items():
             require(plist.get(k) == v, f"Unexpected {k}")
         icon = package.read(prefix + "Resources/" + plist["CFBundleIconFile"])

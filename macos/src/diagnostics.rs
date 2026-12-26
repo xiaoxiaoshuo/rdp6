@@ -61,6 +61,7 @@ impl Reading {
 
 #[derive(Clone, Copy, Debug)]
 pub struct Dashboard {
+    pub udp: crate::udp::Stats,
     pub route: Route,
     pub band: Band,
     pub elapsed: Duration,
@@ -170,6 +171,7 @@ impl Monitor {
             .host
             .filter(|v| now.at.saturating_duration_since(v.arrival) < Duration::from_secs(4));
         Dashboard {
+            udp: crate::udp::Stats::default(),
             elapsed: now.at.saturating_duration_since(self.start),
             route: self.route,
             band: self.window.update(now.at, now.rtt, fresh),
@@ -374,7 +376,8 @@ impl Dashboard {
         let v = self.values();
         let f = self.frames;
         [
-            format!("RDP6 v1.2.1 · IPv6 直连 · {}", self.elapsed_text()),
+            format!("RDP6 v1.3.0 测试版 · IPv6 直连 · {}", self.elapsed_text()),
+            self.udp.summary(),
             self.route.summary(&self.band),
             format!(
                 "稳定基线  {}  高于基线 {}",

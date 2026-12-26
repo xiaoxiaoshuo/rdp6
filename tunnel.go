@@ -256,8 +256,11 @@ func (r session) run(ctx context.Context) error {
 		}
 		target = r.testTarget
 	}
-	if !host {
-		ln, err = net.Listen("tcp4", localEntry)
+	var relay *udpRelay
+	if host {
+		relay = newUDPRelay(true, c.ConnectionState(), "", target)
+	} else {
+		ln, relay, err = openEntry(c.ConnectionState())
 		if err != nil {
 			return fmt.Errorf("创建本机远程桌面入口失败。%w", err)
 		}
@@ -266,7 +269,9 @@ func (r session) run(ctx context.Context) error {
 		closeListener := context.AfterFunc(life, func() { ln.Close() })
 		defer closeListener()
 	}
+	defer relay.close()
 	initial := emptyDashboard()
+	initial.udp = relay.snapshot(time.Now())
 	initial.route = routeInfo{identify(i.udp.Addr()), identify(r.other.udp.Addr())}
 	emit(status{stage: "ready", entry: entry, note: "已通过双向验证", stats: initial})
 	var wg sync.WaitGroup
@@ -276,7 +281,8 @@ func (r session) run(ctx context.Context) error {
 		c.CloseWithError(0, "done")
 		wg.Wait()
 	}()
-	wg.Go(func() { monitor(life, c, host, &forwarding, r.graphics, initial.route, emit) })
+	wg.Go(func() { relay.send(life, c) })
+	wg.Go(func() { monitor(life, c, host, &forwarding, r.graphics, initial.route, relay, emit) })
 	active := make(chan struct{}, 3)
 	for {
 		var stream *quic.Stream
@@ -309,15 +315,15 @@ func (r session) run(ctx context.Context) error {
 		wg.Go(func() {
 			defer func() { <-active }()
 			if host {
-				serveRDP(life, stream, target, forwardStatus)
+				serveRDP(life, stream, target, relay, forwardStatus)
 			} else {
-				openRDP(life, c, tcp, forwardStatus)
+				openRDP(life, c, tcp, relay, forwardStatus)
 			}
 		})
 	}
 }
 
-func serveRDP(ctx context.Context, s *quic.Stream, target string, emit func(status)) {
+func serveRDP(ctx context.Context, s *quic.Stream, target string, relay *udpRelay, emit func(status)) {
 	s.SetDeadline(time.Now().Add(8 * time.Second))
 	var op [1]byte
 	if _, err := io.ReadFull(s, op[:]); err != nil || op[0] != 2 {
@@ -333,6 +339,9 @@ func serveRDP(ctx context.Context, s *quic.Stream, target string, emit func(stat
 		emit(status{stage: "warn", note: "本机远程桌面服务没有响应，请检查系统设置和 3389 端口"})
 		return
 	}
+	id := uint64(s.StreamID()) / 4
+	relay.begin(id)
+	defer relay.end(id)
 	if _, err = s.Write([]byte{1}); err != nil {
 		tcp.Close()
 		s.CancelRead(1)
@@ -342,7 +351,7 @@ func serveRDP(ctx context.Context, s *quic.Stream, target string, emit func(stat
 	bridge(ctx, tcp, s, emit)
 }
 
-func openRDP(ctx context.Context, c *quic.Conn, tcp net.Conn, emit func(status)) {
+func openRDP(ctx context.Context, c *quic.Conn, tcp net.Conn, relay *udpRelay, emit func(status)) {
 	defer tcp.Close()
 	start, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
@@ -361,6 +370,9 @@ func openRDP(ctx context.Context, c *quic.Conn, tcp net.Conn, emit func(status))
 		emit(status{stage: "warn", note: "隧道已连接，但被控端的远程桌面服务没有响应"})
 		return
 	}
+	id := uint64(s.StreamID()) / 4
+	relay.begin(id)
+	defer relay.end(id)
 	bridge(ctx, tcp, s, emit)
 }
 

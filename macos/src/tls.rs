@@ -1,5 +1,5 @@
 //! One connection, one peer key obtained out of band. No blanket certificate acceptance.
-use crate::pair::{ALPN, Card, Invitation};
+use crate::pair::{ALPN, Card, Invitation, UDP_ALPN};
 use anyhow::Result;
 use quinn::{ClientConfig, TransportConfig, crypto::rustls::QuicClientConfig};
 use rustls::{
@@ -85,7 +85,11 @@ pub fn config(i: &Invitation, host: &Card) -> Result<ClientConfig> {
             vec![CertificateDer::from(i.der.clone())],
             PrivatePkcs8KeyDer::from(i.key.serialize_der()).into(),
         )?;
-    tls.alpn_protocols = vec![ALPN.to_vec()];
+    tls.alpn_protocols = if crate::udp::tcp_only() {
+        vec![ALPN.to_vec()]
+    } else {
+        vec![UDP_ALPN.to_vec(), ALPN.to_vec()]
+    };
     tls.resumption = rustls::client::Resumption::disabled();
     tls.enable_sni = false;
     let mut config = ClientConfig::new(Arc::new(QuicClientConfig::try_from(tls)?));
@@ -95,8 +99,8 @@ pub fn config(i: &Invitation, host: &Card) -> Result<ClientConfig> {
         .max_idle_timeout(Some(Duration::from_secs(25).try_into()?))
         .max_concurrent_bidi_streams(0u32.into())
         .max_concurrent_uni_streams(0u32.into())
-        .datagram_receive_buffer_size(Some(4096))
-        .datagram_send_buffer_size(4096)
+        .datagram_receive_buffer_size(Some(128 * 1024))
+        .datagram_send_buffer_size(64 * 1024)
         .initial_mtu(1200)
         .mtu_discovery_config(None);
     config.transport_config(Arc::new(transport));

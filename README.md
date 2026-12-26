@@ -1,13 +1,15 @@
-# RDP6 家宽远程桌面
+# RDP6 家宽远程桌面 · v1.3.0 测试版
 
 用 Mac 或 Windows 电脑连接另一条家庭宽带上的 Windows 桌面。两边各有一人操作，通过一次性配对码建立 IPv6 UDP 直连，无需协调服务器或中继。
 
-| 电脑 | 下载 | 用途 |
-| --- | --- | --- |
-| Intel Mac，目标系统为 macOS 10.15 Catalina | [RDP6.app 1.2.1](https://github.com/xiaoxiaoshuo/rdp6/releases/download/v1.2.1/RDP6-macOS-10.15-Intel.zip) | 控制端，调用本机已安装的 Microsoft Remote Desktop 或 Windows App |
-| Windows 10 / 11 x64 | [RDP6.exe 1.2.1](https://github.com/xiaoxiaoshuo/rdp6/releases/download/v1.2.1/RDP6-Windows-x64.zip) | 可选控制端或被控端，提供 Windows 桌面帧率和编码统计 |
+**本页下载的是测试版。** 想继续用稳定版，可以下载 [v1.2.1](https://github.com/xiaoxiaoshuo/rdp6/releases/tag/v1.2.1)。使用原生 RDP-UDP 转发时，请两端都升级到 v1.3.0。原来的配对流程不变。
 
-[版本与 SHA-256](https://github.com/xiaoxiaoshuo/rdp6/releases/tag/v1.2.1) · [Mac 使用说明](macos/README-zh.txt) · [Windows 使用说明](使用说明.txt)
+| 电脑 | 测试版下载 | 用途 |
+| --- | --- | --- |
+| Intel Mac，目标系统为 macOS 10.15 Catalina | [RDP6.app 1.3.0](https://github.com/xiaoxiaoshuo/rdp6/releases/download/v1.3.0/RDP6-macOS-10.15-Intel.zip) | 控制端，调用本机已安装的 Microsoft Remote Desktop 或 Windows App |
+| Windows 10 / 11 x64 | [RDP6.exe 1.3.0](https://github.com/xiaoxiaoshuo/rdp6/releases/download/v1.3.0/RDP6-Windows-x64.zip) | 可选控制端或被控端，提供 Windows 桌面帧率和编码统计 |
+
+[版本与 SHA-256](https://github.com/xiaoxiaoshuo/rdp6/releases/tag/v1.3.0) · [Mac 使用说明](macos/README-zh.txt) · [Windows 使用说明](使用说明.txt)
 
 ## 用 Mac 连接 Windows
 
@@ -21,7 +23,33 @@
 
 ![Windows 端角色选择，网卡地址为示例](docs/home.png)
 
-## v1.2.1 自动估距和连接诊断
+## 测试原生 RDP-UDP
+
+Windows 控制端和 Intel Mac 控制端都能转发微软远程桌面发出的原生 UDP 报文。Windows 被控端仍使用本机远程桌面服务。TCP 主连接先建立并在整个会话中保留，客户端和系统决定是否启用附加的 RDP-UDP 通道。服务端策略、客户端版本或本机入口不支持 UDP 时，继续使用 TCP。无需更改注册表或路由器设置。[微软的传输策略说明](https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-terminalserver#ts_select_transport)
+
+**TCP 回退只作用于远程桌面这一层。** 两台电脑之间的 QUIC 隧道仍需要双向 IPv6 UDP。若家宽网络无法建立隧道，切换到桌面 TCP 也无法绕过网络限制。Mac 端仍需已安装的微软客户端，尚未确认 Catalina 上的旧版客户端会为普通 Windows 桌面启用 UDP。
+
+### 登录后如何确认
+
+1. 按原方式登录，在桌面上拖动窗口或滚动页面约 10 秒。查看 Windows 连接页右上角，或 Mac「连接诊断」上方的传输状态。
+2. 点「复制诊断」查看本端的 UDP 发包数、收包数和丢弃次数。发送按交给 QUIC 的完整原始报文计数，接收按成功交给本机应用的完整报文计数。丢弃包括超长、队列压力、重组超时或本机收发错误，不能用来计算公网丢包率。
+3. 「双向收发」仅表示已观察到同一 UDP 通道多次往返。画面实际走哪条通道由微软客户端和主机决定。若客户端提供“连接信息”，可在那里进一步核实。
+
+| 传输状态 | 怎样理解 |
+| --- | --- |
+| TCP · 等待桌面 / 等待 RDP-UDP | 正在等待桌面主连接或首个 UDP 包。 |
+| TCP · 未检测到 RDP-UDP | 桌面主连接建立 8 秒后仍未看到 UDP。先确认已登录，后续如有流量会自动更新。 |
+| TCP · UDP 探测中 / UDP 未确认 | 已有请求，尚未观察到持续往返。首次尝试 8 秒后仍未确认会保留 TCP 提示。 |
+| TCP + UDP · 双向收发 | 同一来源的发送和接收各至少 2 包，最近 15 秒内两个方向均有数据。 |
+| TCP · UDP 已静默 | 曾观察到双向收发，最近至少一个方向安静了 15 秒。桌面闲置也可能出现此提示。恢复活动后再看。 |
+| TCP · 未协商 UDP 转发 / 已关闭 RDP-UDP / UDP 入口不可用 | 对端版本或能力受限、手动禁用，或本机端口不可用。TCP 保持可用。 |
+
+如需对照同一网络下的体验，断开后只在一端以临时环境变量启动，再重新配对。默认启动恢复自动模式。下面的命令都不修改系统设置。
+
+- Windows 在解压目录的 PowerShell 里运行 `cmd.exe /d /c "set RDP6_TCP_ONLY=1&&RDP6.exe"`。
+- Mac 在终端运行 `RDP6_TCP_ONLY=1 /Applications/RDP6.app/Contents/MacOS/RDP6`。
+
+## 自动估距和连接诊断
 
 配对方式不变。连接后，Windows 与 Mac 会在本机按 IPv6 识别地区、运营商和是否跨网，并自动估算距离。无需手填，不需要定位权限、外部查询服务或中继。建议两端同时升级。新版仍可连接旧版，对方不支持的项目显示为横线。
 
@@ -93,13 +121,14 @@ Mac 的微软远程桌面 → 127.0.0.1 动态端口 → QUIC / TLS 1.3 → Wind
 Windows 的 mstsc  → 127.0.0.2 动态端口 → QUIC / TLS 1.3 → Windows 端 127.0.0.1:3389
 ```
 
-每次配对都生成新的临时身份，双方用连接码里的公钥验证对端。每条桌面 TCP 连接对应一条 QUIC 双向流，程序不转发原生 RDP-UDP 附加通道。详细设置见 [微软的 Mac 客户端说明](https://learn.microsoft.com/en-us/previous-versions/remote-desktop-client/remote-desktop-macos)。
+每次配对都生成新的临时身份，双方用连接码里的公钥验证对端。每条桌面 TCP 连接对应一条可靠的 QUIC 双向流。控制端在同一个回环地址与动态端口接收本机 UDP。只有已认证连接协商了新版协议、支持 QUIC DATAGRAM 且存在已接通的桌面 TCP 流，才能转发 UDP。被控端只把报文交给本机 UDP 3389，回包按原来源端口分发。没有独立的公网 UDP 监听服务。协议、限制与测试方法见 [RDP-UDP 转发说明](docs/rdp-udp.md)。微软客户端设置见 [微软的 Mac 客户端说明](https://learn.microsoft.com/en-us/previous-versions/remote-desktop-client/remote-desktop-macos)。
 
-## v1.2.1 验证范围
+## v1.3.0 测试版验证范围
 
 - 在 Windows 上构建 Win64 程序并交叉编译 Intel Mac 应用。Mac 端检查 AppKit 编译、Mach-O 架构与最低系统、系统依赖、临时签名完整性和 ZIP 可执行权限。此版没有在 macOS 真机启动。
 - 在本机用 Mac 客户端的 Rust 网络模块与 Go 被控端做 IPv6 回环测试，覆盖延迟点击、双向握手、错误密钥拒绝、传输、重连、诊断数据及旧版兼容。在 Windows 上验证单端模拟丢包的方向和桌面服务登录前的握手。回显测试中的帧率为合成读数，本版未通过账户登录验证实际桌面的帧率。
-- 未覆盖实际 Catalina 桌面、微软客户端自动启动、两条家庭宽带之间的连通性或用户登录。
+- UDP 回显验证两种控制端与 Windows 被控端之间的报文边界、多来源、重组和诊断共存。另测 Windows 双端丢包与突发流量、UDP 无回应时的 TCP 连接，以及两个方向与 v1.2.1 的兼容性。
+- 本机直接连接和经隧道连接时，Windows 服务均响应 TCP 登录前握手，未回应未登录状态下单独构造的 RDP-UDP 初始化请求。尚未验证微软客户端登录后的原生 UDP 协商、实际画面传输、Catalina 真机启动或两条家庭宽带之间的连通性。测试版没有延时或帧率提升承诺。
 
 ## 构建 Mac 版
 
@@ -117,8 +146,8 @@ cargo test --locked --release --manifest-path macos/Cargo.toml --target x86_64-a
 
 ```bash
 export RDP6_GO_PEER="$(mktemp -d)/rdp6-local-host"
-CGO_ENABLED=0 go test -c -o "$RDP6_GO_PEER" pair.go tunnel.go diagnostics.go baseline.go route.go mac_interop_test.go mac_interop_darwin_test.go
-cargo test --locked --release --manifest-path macos/Cargo.toml --target x86_64-apple-darwin --test go_v1 -- --ignored --nocapture
+CGO_ENABLED=0 go test -c -o "$RDP6_GO_PEER" pair.go tunnel.go diagnostics.go baseline.go route.go udp.go mac_interop_test.go mac_interop_darwin_test.go
+cargo test --locked --release --manifest-path macos/Cargo.toml --target x86_64-apple-darwin --test go_v1 -- --ignored --nocapture --test-threads=1
 ```
 
 `RDP6.app/Contents/MacOS/RDP6 --ui-smoke` 仅在本机生成测试码，打开窗口核对控件状态后退出。不会连接真实电脑或读取剪贴板。
@@ -136,7 +165,7 @@ cargo test --locked --release --manifest-path macos/Cargo.toml --target x86_64-a
     .\RDP6.exe --self-test | Out-String
     .\RDP6.exe --diagnose | Out-String
 
-命令行自检只访问本机回环。诊断报告显示网卡名、地址数量、绑定结果和 RDP 配置提示。默认不输出完整连接码和 IP 地址。
+命令行自检只访问本机回环，默认校验双向 2 MiB 的可靠流传输以及 1132 和 1232 字节的 UDP 回显。诊断报告显示网卡名、地址数量、绑定结果和 RDP 配置提示。默认不输出完整连接码和 IP 地址。
 
 可选本机集成测试需要明确设置环境变量。测试只连接本机已有的 Windows RDP TCP 服务，不发送登录信息。另一个测试绑定本机网卡的两个 IPv6 地址，只在本机传输握手数据。这些测试不能验证跨运营商直连。
 
@@ -147,9 +176,9 @@ cargo test --locked --release --manifest-path macos/Cargo.toml --target x86_64-a
 要在 Windows 上检查 Mac 端的网络代码，可安装 Rust 后执行以下命令。测试使用 Go 被控端和回显服务，测试中的真实本机 RDP 协商需要另外设置 `RDP6_CHECK_LOCAL_WINDOWS=1` 并移除 `--skip windows_v1_local_rdp`，只访问本机已有的服务。
 
     $env:RDP6_GO_PEER = Join-Path $env:TEMP ("rdp6-peer-" + [guid]::NewGuid() + ".exe")
-    go test -c -o "$env:RDP6_GO_PEER" pair.go tunnel.go diagnostics.go baseline.go route.go network_windows.go mac_interop_test.go
+    go test -c -o "$env:RDP6_GO_PEER" pair.go tunnel.go diagnostics.go baseline.go route.go udp.go network_windows.go mac_interop_test.go
     cargo test --locked --release --manifest-path macos/Cargo.toml --lib
-    cargo test --locked --release --manifest-path macos/Cargo.toml --test go_v1 -- --ignored --nocapture --skip windows_v1_local_rdp
+    cargo test --locked --release --manifest-path macos/Cargo.toml --test go_v1 -- --ignored --nocapture --test-threads=1 --skip windows_v1_local_rdp
     Remove-Item -LiteralPath $env:RDP6_GO_PEER
     Remove-Item Env:RDP6_GO_PEER
 
@@ -157,7 +186,7 @@ cargo test --locked --release --manifest-path macos/Cargo.toml --target x86_64-a
 
     go run icon.go
     go install github.com/tc-hib/go-winres@v0.3.3
-    & "$(go env GOPATH)\bin\go-winres.exe" simply --arch amd64 --manifest gui --product-version 1.2.1 --file-version 1.2.1 --file-description "RDP6 家宽远程桌面" --product-name RDP6 --original-filename RDP6.exe --icon app.png
+    & "$(go env GOPATH)\bin\go-winres.exe" simply --arch amd64 --manifest gui --product-version 1.3.0 --file-version 1.3.0 --file-description "RDP6 家宽远程桌面" --product-name RDP6 --original-filename RDP6.exe --icon app.png
 
 ## 结构
 
@@ -166,6 +195,7 @@ cargo test --locked --release --manifest-path macos/Cargo.toml --target x86_64-a
 - diagnostics.go 和 macos/src/diagnostics.rs 以同一格式交换统计、计算时间窗口并生成排查建议。graphics_windows.go 使用 Windows 自带的 WTS 和 PDH 接口读取单一活动远程会话的图形计数器。
 - macos/src 包含 Mac 原生 AppKit 界面、临时连接码、TLS 认证、QUIC 隧道与微软客户端启动逻辑。macos/tests/go_v1.rs 对接 Windows 主机逻辑。
 - pair.go 生成临时凭据、解析连接码、计算核对数字，对 TLS 1.3 双方的公钥进行固定验证。连接码不含私钥。CRC 仅用于发现复制错误，不能证明发送者身份。
+- udp.go 和 macos/src/udp.rs 负责仅限回环的原生 UDP 转发、报文分片和重组、映射回收与状态统计。
 - tunnel.go 只接收指定 IPv6 端点，使用同一个 UDP 套接字进行双向探测和 QUIC 通信。每条桌面 TCP 连接对应一条双向可靠流。默认不支持任意转发目标。
 - network_windows.go 用 Windows IP Helper 读取候选地址，绑定指定网卡，读取 Windows 远程桌面配置并调用系统 mstsc。
 - ui_windows.go、paint_windows.go、win32_windows.go 包含 GUI、确认流程和空闲通道清理逻辑。
@@ -174,4 +204,4 @@ cargo test --locked --release --manifest-path macos/Cargo.toml --target x86_64-a
 
 ## 两地验收
 
-在不同家庭网络分别选择两个角色，通话核对数字后连接。确认活动桌面能显示、操作，并检查双方流量计数。关闭微软远程桌面客户端后从 RDP6 重新打开，再从任一端断开。确认旧的本机入口已关闭。不要在测试报告中粘贴连接码、账号或密码。
+在不同家庭网络分别选择两个角色，通话核对数字后连接。确认活动桌面能显示、操作，对照两边的传输状态和 UDP 计数，再按上文只用 TCP 复测。关闭微软远程桌面客户端后从 RDP6 重新打开，再从任一端断开。确认旧的本机入口已关闭。不要在测试报告中粘贴连接码、账号或密码。

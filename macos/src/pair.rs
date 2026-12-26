@@ -9,6 +9,7 @@ use std::{
 };
 use time::{Duration, OffsetDateTime};
 
+pub const UDP_ALPN: &[u8] = b"rdp6-direct/2";
 pub const ALPN: &[u8] = b"rdp6-direct/1";
 pub const PROBE: &[u8] = b"\0RDP6/1/PUNCH";
 const VALIDITY: u32 = 900;

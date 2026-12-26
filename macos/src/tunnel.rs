@@ -2,7 +2,7 @@ use crate::{
     diagnostics::{Dashboard, Monitor},
     pair::{self, Card, Invitation, PROBE},
     route::Route,
-    tls,
+    tls, udp,
 };
 use anyhow::{Context, Result, bail, ensure};
 use quinn::{
@@ -11,7 +11,7 @@ use quinn::{
 };
 use std::{
     io::{self, IoSliceMut},
-    net::{Ipv4Addr, SocketAddr},
+    net::SocketAddr,
     pin::Pin,
     sync::{
         Arc,
@@ -23,7 +23,7 @@ use std::{
 };
 use tokio::{
     io::AsyncWriteExt,
-    net::{TcpListener, TcpStream},
+    net::TcpStream,
     sync::oneshot,
     task::JoinSet,
     time::{Instant, interval, timeout},
@@ -188,10 +188,13 @@ pub async fn run(
 
 async fn process(conn: Connection, events: &Sender<Event>, route: Route) -> Result<()> {
     // macOS configures 127.0.0.1 by default; Windows uses a different loopback alias.
-    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
-        .await
-        .context("无法创建本机远程桌面入口")?;
-    events.send(Event::Ready(listener.local_addr()?))?;
+    let (listener, relay, mut local) =
+        udp::bind(&conn).await.context("无法创建本机远程桌面入口")?;
+    let entry = listener.local_addr()?;
+    // A full IPv4 UDP buffer avoids platform-specific truncation errors.
+    // udp::Client applies the smaller desktop limit before forwarding.
+    let mut buf = vec![0u8; u16::MAX as usize];
+    events.send(Event::Ready(entry))?;
     let mut tasks = JoinSet::new();
     let mut stats = tokio::time::interval_at(Instant::now() + SEC, SEC);
     stats.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -202,17 +205,28 @@ async fn process(conn: Connection, events: &Sender<Event>, route: Route) -> Resu
         tokio::select! {
             _=conn.closed()=>bail!("Windows 端已断开或网络超时。请双方重新配对。"),
             packet=conn.read_datagram(), if exchange=>match packet {
+                Ok(b) if b.starts_with(b"R6U1")=>{
+                    if let Some(socket)=local.as_ref(){
+                        udp::receive(&relay,socket,&b).await;
+                    }
+                },
                 Ok(b)=>monitor.receive(&b),
-                Err(_)=>exchange=false,
+                Err(_)=>{exchange=false;local=None;relay.lock().unwrap().fail();},
+            },
+            datagram=async{local.as_ref().unwrap().recv_from(&mut buf).await},if local.is_some()=>match datagram{
+                Ok((n,src))=>relay.lock().unwrap().send(&conn,src,&buf[..n]),
+                Err(_)=>{local=None;relay.lock().unwrap().fail();},
             },
             _=stats.tick()=>{
-                let _=events.send(Event::Stats(monitor.tick(&conn,!tasks.is_empty())));
+                let mut d=monitor.tick(&conn,!tasks.is_empty());
+                d.udp=relay.lock().unwrap().snapshot(std::time::Instant::now());
+                let _=events.send(Event::Stats(d));
                 if tasks.is_empty() && idle.elapsed()>=300*SEC{bail!("5 分钟内没有桌面连接，隧道已自动关闭。")}
             }
             result=listener.accept()=>{
                 let(tcp,src)=result?;
                 if tasks.len()>=3 || !src.ip().is_loopback(){drop(tcp);continue}
-                tasks.spawn(forward(conn.clone(),tcp,events.clone()));
+                tasks.spawn(forward(conn.clone(),tcp,events.clone(),relay.clone()));
             }
             Some(result)=tasks.join_next(),if !tasks.is_empty()=>{
                 if tasks.is_empty(){
@@ -226,7 +240,12 @@ async fn process(conn: Connection, events: &Sender<Event>, route: Route) -> Resu
         }
     }
 }
-async fn forward(conn: Connection, mut tcp: TcpStream, events: Sender<Event>) -> Result<()> {
+async fn forward(
+    conn: Connection,
+    mut tcp: TcpStream,
+    events: Sender<Event>,
+    relay: udp::Shared,
+) -> Result<()> {
     tcp.set_nodelay(true)?;
     let (mut tx, mut rx) = timeout(8 * SEC, async {
         let (mut tx, mut rx) = conn.open_bi().await?;
@@ -237,6 +256,7 @@ async fn forward(conn: Connection, mut tcp: TcpStream, events: Sender<Event>) ->
         Ok::<_, anyhow::Error>((tx, rx))
     })
     .await??;
+    let _lease = udp::begin(&relay, tx.id().index());
     notify(
         &events,
         "已连接 Windows 远程桌面，使用期间请保持 RDP6 运行。",

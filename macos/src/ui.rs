@@ -174,10 +174,7 @@ impl Controls {
             23.,
             true,
         );
-        muted(
-            "RDP6   /   v1.2.1     ·     IPv6 直连",
-            rect(527., 29., 198., 20.),
-        );
+        muted("RDP6  v1.3.0 测试版  ·  IPv6", rect(527., 29., 198., 20.));
         muted(
             "请让 Windows 一侧打开 RDP6，选择「被控端」。两边都需要公网 IPv6。",
             rect(27., 57., 690., 21.),
@@ -230,10 +227,7 @@ impl Controls {
 
         label("连接诊断", rect(26., 10., 130., 34.), 23., true);
         let uptime = muted("", rect(159., 19., 341., 20.));
-        muted(
-            "RDP6   /   v1.2.1     ·     IPv6 直连",
-            rect(527., 19., 198., 20.),
-        );
+        muted("RDP6  v1.3.0 测试版  ·  IPv6", rect(527., 19., 198., 20.));
         let here = label("", rect(27., 46., 210., 22.), 13., true);
         let there = label("", rect(243., 46., 210., 22.), 13., true);
         let relation = label("", rect(463., 46., 79., 22.), 13., true);
@@ -362,6 +356,7 @@ impl Controls {
                 set(text, "");
             }
             set(&self.uptime, "已连接  00:00:00");
+            self.uptime.setToolTip(None);
             set(&self.advice, "正在采样");
             self.advice.setTextColor(Some(&NSColor::systemBlueColor()));
             set(&self.detail, "每秒更新一次。样本不足的项目显示为横线。");
@@ -369,7 +364,14 @@ impl Controls {
     }
 
     fn show_data(&self, d: &Dashboard) {
-        set(&self.uptime, &format!("已连接  {}", d.elapsed_text()));
+        set(
+            &self.uptime,
+            &format!("已连接  {}   ·   {}", d.elapsed_text(), d.udp.mode),
+        );
+        self.uptime.setToolTip(Some(&ns(&format!(
+            "{}\n双向收发仅表示观察到 UDP 流量。实际传输由微软远程桌面协商。",
+            d.udp.summary()
+        ))));
         set(&self.here, &format!("本机  {}", d.route.here.caption()));
         set(&self.there, &format!("对端  {}", d.route.there.caption()));
         set(&self.relation, d.route.relation());

@@ -68,7 +68,7 @@ func (w *window) paint(dc uintptr) {
 	slab(34, 19, 64, 40, 9, mint)
 	w.text(dc, w.box(34, 19, 64, 40), "RDP6", w.font(20, true, true), navy, 0x25)
 	label(114, 17, 196, 44, "家宽远程桌面", 23, true, paper)
-	label(282, 23, 90, 33, "v1.2.1", 14, false, 0xB5D3E5)
+	label(282, 23, 112, 33, "v1.3.0 测试版", 14, false, 0xB5D3E5)
 	label(396, 24, 206, 30, "IPv6   /   QUIC   /   TLS 1.3", 14, false, 0xB5D3E5)
 	slab(24, 88, 712, 423, 14, paper)
 	noticeColor := muted
@@ -121,7 +121,8 @@ func (w *window) paint(dc uintptr) {
 		endpoint = "本机入口  " + w.entry
 	}
 	w.text(dc, w.box(333, 96, 379, 32), endpoint, w.font(15, true, false), ink, 0x26)
-	label(48, 127, 664, 23, w.notice, 14, false, noticeColor)
+	w.text(dc, w.box(48, 127, 410, 23), w.notice, w.font(14, false, false), noticeColor, 0x8024)
+	w.text(dc, w.box(460, 127, 252, 23), d.udp.label(), w.font(14, true, false), teal, 0x26)
 	label(48, 153, 196, 26, "本机  "+d.route.here.caption(), 14, true, ink)
 	label(247, 153, 197, 26, "对端  "+d.route.there.caption(), 14, true, ink)
 	slab(448, 153, 80, 26, 6, pale)

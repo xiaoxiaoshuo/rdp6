@@ -87,6 +87,7 @@ func sample(c *quic.Conn) reading {
 }
 
 type dashboard struct {
+	udp                          udpStats
 	band                         latencyBand
 	route                        routeInfo
 	elapsed, rtt, minimum, swing time.Duration
@@ -159,7 +160,7 @@ func (h *history) observe(w *latencyWindow, now reading) (dashboard, uint16) {
 	return d, loss
 }
 
-func monitor(ctx context.Context, c *quic.Conn, host bool, active *atomic.Int32, src graphicsSource, route routeInfo, emit func(status)) {
+func monitor(ctx context.Context, c *quic.Conn, host bool, active *atomic.Int32, src graphicsSource, route routeInfo, relay *udpRelay, emit func(status)) {
 	if src != nil {
 		defer src.close()
 	}
@@ -180,6 +181,10 @@ func monitor(ctx context.Context, c *quic.Conn, host bool, active *atomic.Int32,
 				b, err := c.ReceiveDatagram(ctx)
 				if err != nil {
 					return
+				}
+				if len(b) >= 4 && string(b[:4]) == "R6U1" {
+					relay.receive(b)
+					continue
 				}
 				r, ok := parseReport(b, !host)
 				if !ok || r.seq <= seq {
@@ -202,6 +207,7 @@ func monitor(ctx context.Context, c *quic.Conn, host bool, active *atomic.Int32,
 			now := sample(c)
 			d, loss := h.observe(&latency, now)
 			d.route = route
+			d.udp = relay.snapshot(now.at)
 			d.elapsed = now.at.Sub(start)
 			d.active = active.Load() > 0
 			peer := latest.Load()
@@ -232,7 +238,7 @@ func monitor(ctx context.Context, c *quic.Conn, host bool, active *atomic.Int32,
 			// requests diagnostics. Keep the host silent until an opt-in arrives.
 			if exchange && (!host || d.remote) {
 				seq++
-				_ = c.SendDatagram(report{seq, loss, d.frames}.packet(host))
+				relay.report(report{seq, loss, d.frames}.packet(host))
 			}
 			emit(status{stage: "stats", stats: d})
 		}
@@ -330,7 +336,8 @@ func (d dashboard) summary() string {
 	title, hint, _ := d.advice()
 	f := d.frames
 	return strings.Join([]string{
-		"RDP6 v1.2.1 · IPv6 直连 · " + d.duration(),
+		"RDP6 v1.3.0 测试版 · IPv6 直连 · " + d.duration(),
+		d.udp.summary(),
 		d.route.summary(d.band),
 		"稳定基线  " + d.band.description() + "  高于基线 " + d.aboveBaseline(),
 		"往返  " + ms(d.rtt) + "  最低  " + ms(d.minimum) + "  增量  " + ms(d.extra()) + "  近 10 秒波动  " + ms(d.swing),

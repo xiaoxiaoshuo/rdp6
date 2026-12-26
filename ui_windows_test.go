@@ -124,7 +124,7 @@ func TestWindow(t *testing.T) {
 	}
 	w.local = host
 	w.setPage(onlinePage)
-	w.stats = dashboard{elapsed: 1363 * time.Second, rtt: 23800 * time.Microsecond, minimum: 6500 * time.Microsecond, swing: 19 * time.Millisecond,
+	w.stats = dashboard{udp: udpStats{mode: "TCP + UDP · 双向收发", sent: 930, received: 115}, elapsed: 1363 * time.Second, rtt: 23800 * time.Microsecond, minimum: 6500 * time.Microsecond, swing: 19 * time.Millisecond,
 		up: 8.26, down: 0.35, sent: 2182 << 20, received: 64 << 20, pictureLoss: 24, controlLoss: 0,
 		frames: graphics{300, 295, 64, 0, 0, 0}, active: true, remote: true,
 		route: sampleRoute("240e:389::", "2409:8a1e::"),
@@ -141,6 +141,7 @@ func TestWindow(t *testing.T) {
 	w.stats.rtt = 8 * time.Millisecond
 	w.stats.swing = 3200 * time.Microsecond
 	w.stats.pictureLoss = 0
+	w.stats.udp = udpStats{mode: "TCP · 未检测到 RDP-UDP"}
 	w.stats.route = sampleRoute("240e:390::", "240e:389::")
 	renderExample(t, w, "online-viewer", []int{idHelp, idStop, idCopyStats, idDesktop})
 	w.local.side = hostSide
